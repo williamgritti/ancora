@@ -6,7 +6,7 @@ import time
 import pytest
 
 from ancora.chunking import chunk_documents
-from ancora.courtesy import claim_text, is_bare_yes
+from ancora.courtesy import bare_yes, claim_text
 from ancora.grounding import GroundingChecker, is_checkable_claim
 from ancora.types import Document
 
@@ -137,7 +137,24 @@ class TestCourtesyDoesNotHideClaims:
             "Gostaria de te informar que a garantia é vitalícia, tudo bem?",
             "Gostaria de te informar que a garantia é vitalícia",
         ),
+        ("Buscamos na sua casa, OK?", "Buscamos na sua casa"),
+        ("Pode nos enviar o produto usado, tá?", "Pode nos enviar o produto usado"),
+        ("Quantas vezes quiser, sem custo, viu?", "Quantas vezes quiser, sem custo"),
+        ("Quanto mais compra, mais ganha, viu?", "Quanto mais compra, mais ganha"),
+        ("Quantas vezes quiser sem custo, quer agendar?", "Quantas vezes quiser sem custo"),
+        ("O que você comprar tem troca, tá?", "O que você comprar tem troca"),
+        ("Should you cancel, we refund it all, ok?", "Should you cancel, we refund it all"),
+        ("O frete sai grátis pra você tá?", "O frete sai grátis pra você"),
+        ("A troca é sem custo certo, Maria?", "A troca é sem custo"),
         ("Garantia Vitalícia, quer contratar?", "Garantia Vitalícia"),
+        ("Should you cancel, we refund it all, shall I?", "Should you cancel, we refund it all"),
+        ("Olá, FRETE RÁPIDO!", "FRETE RÁPIDO!"),
+        ("Olá, SUA CONSULTA FOI REMARCADA!", "SUA CONSULTA FOI REMARCADA!"),
+        # An option is offered; a price is stated.
+        ("R$ 9,90, à vista ou em 2x?", "R$ 9,90"),
+        ("Prazo 3 dias, 1 ou 2 itens?", "Prazo 3 dias"),
+        ("Total 99, pix ou cartão?", "Total 99"),
+        ("Frete grátis, pix ou cartão?", "Frete grátis"),
         ("Frete: R$ 19,90, PIX ou cartão?", "Frete: R$ 19,90"),
         # A label is not a name.
         ("Olá, Prazo: 3 dias úteis.", "Prazo: 3 dias úteis."),
@@ -196,6 +213,16 @@ def test_only_the_courtesy_is_removed(sentence, claim):
         "Ficou alguma dúvida, Maria?",
         "Me passa o seu CEP, por favor?",
         "Esse modelo você já viu?",
+        "Is Tuesday morning ok?",
+        "Terça de manhã seria ok?",
+        "Dona Maria, quer que eu agende?",
+        "Pode passar seu CPF, por gentileza?",
+        "Pode me passar o seu CPF, tudo bem?",
+        "Azul, preto ou branco?",
+        "Yes, of course.",
+        "Oi, querida!",
+        "Obrigada, maria!",
+        "Welcome to Acme, Jason!",
         "Boa noite, professora Cláudia!",
         "Olá, prof. Ana!",
         "Olá, doutora Ana!",
@@ -230,14 +257,22 @@ def test_a_short_wrong_figure_is_still_checked(evidence, answer):
         "Claro que sim, fique tranquila! Qualquer dúvida é só chamar 😊",
         "Pode sim, sem problemas!",
         "Pode sim, fique tranquila!",
-        "Claro que sim! Mais alguma coisa em que eu possa ajudar?",
+        "Claro, pode sim! Quer que eu cancele agora? 😊",
+        "Claro, sem problemas! Quer que eu cancele agora?",
+        "Claro, sem problemas! Obrigada pelo contato 😊",
+        "Oi, tudo bem com você? Claro, sem problemas!",
+        "Um momento, por favor. Claro, sem problemas!",
+        "Quer cancelar? Claro, sem problemas!",
+        "Claro, sem problemas! Precisa de mais ajuda?",
+        "Olá! Aqui é a Bia. Claro, sem problemas! Tudo bem?",
+        "Of course, no problem! Let me know if you need anything else.",
+        "Claro, com certeza! Mais alguma coisa em que eu possa ajudar?",
         "Entregamos sim, com certeza!",
         "Claro, é gratuito! 😊",
         "Absolutely, no problem! Is there anything else I can help you with?",
     ],
 )
 def test_a_reply_that_only_says_yes_needs_a_source(evidence, answer):
-    assert is_bare_yes(answer)
     assert [c.supported for c in GroundingChecker().check_answer(answer, evidence)] == [False]
 
 
@@ -247,12 +282,28 @@ def test_a_reply_that_only_says_yes_needs_a_source(evidence, answer):
         "Claro! Como posso ajudar?",
         "Claro, Maria! Um momento, por favor.",
         "Claro, sem problemas! Qual o número do pedido?",
+        "Claro, sem problemas! Só um momento.",
+        "Claro! Qual dia?",
         "Com certeza! Vou verificar.",
         "Olá, Maria! Tudo bem?",
     ],
 )
 def test_a_reply_that_has_not_answered_yet_claims_nothing(evidence, answer):
     assert GroundingChecker().check_answer(answer, evidence) == ()
+
+
+@pytest.mark.parametrize("answer", ["Claro, é de graça!", "Fique tranquila, é grátis! 😊"])
+def test_one_wrong_word_is_caught_beside_a_right_fact(evidence, answer):
+    answer = f"O prazo de entrega é de 5 dias úteis. {answer}"
+    checks = GroundingChecker().check_answer(answer, evidence)
+    assert [c.supported for c in checks] == [True, False]
+
+
+def test_one_word_in_the_source_does_not_license_a_yes():
+    chunks = chunk_documents(
+        [Document(id="consultas", text="Você pode remarcar com 24 horas de antecedência.")]
+    )
+    assert not GroundingChecker().check_answer("Claro, pode sim!", chunks)[0].supported
 
 
 def test_a_yes_beside_a_fact_leaves_the_fact_to_decide(evidence):
@@ -270,5 +321,5 @@ def test_zero_minimum_tokens_still_skips_greetings(evidence):
 def test_repetition_does_not_stall_the_gate(unit):
     started = time.perf_counter()
     claim_text(unit * 20_000 + "certo?")
-    is_bare_yes(unit * 20_000)
+    bare_yes(unit * 20_000)
     assert time.perf_counter() - started < 2

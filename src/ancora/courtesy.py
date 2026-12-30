@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-__all__ = ["claim_text", "is_bare_yes"]
+__all__ = ["claim_text", "bare_yes", "opens_politely"]
 
 
 # -- courtesy -----------------------------------------------------------------
@@ -174,8 +174,12 @@ _TITLE = (
 )
 _UPPER = r"[A-ZÀ-ÖØ-Þ]"
 # "Olá, Aceitamos Bitcoin": a verb in the first person plural is no name.
+# "Olá, FRETE GRÁTIS" and "Olá, SUA CONSULTA FOI REMARCADA" name nobody either.
 _NAME_WORD = (
     r"(?!\w{2,}[aeiAEI](?:mos|MOS)\b)"
+    r"(?!(?i:sua|foi|no|na|n[aã]o|caso|com|sem|para|pra|frete|gr[aá]tis|garantia|prazo|troca"
+    r"|entrega|desconto|reembolso|we|you|your|our|the|is|are|for|all|every|free|shipping"
+    r"|delivery|refunds?|warranty)\b)"
     rf"(?:{_UPPER}\.|{_UPPER}[^\W\d_]+(?:['’-][^\W\d_]+)*)"
 )
 _NAME_RE = re.compile(
@@ -201,20 +205,38 @@ _SYMBOLS_RE = re.compile(r"(?:[^\w$€£]|_)*")
 
 # Openings that make a question of what follows, not of a statement.
 _ASKS_RE = re.compile(
-    r"(?:(?:em|de|com|sobre|para|a|por) )?(?:qual|quais|quant[oa]s?(?! (?:a|ao|as|aos)\b))\b"
+    r"(?:(?:em|de|com|sobre|para|a|por) )?(?:qual|quais|quant[oa]s?(?! (?:a|ao|as|aos|mais)\b)"
+    r"(?!(?: \w+){1,2} quiser))\b"
     r"|(?:em|de|com|por) que\b|que (?:tamanho|cor|dia|horas?|horario|produto|modelo)\b"
     r"|o que (?:voce|vc|aconteceu|houve)\b"
     r"|(?:(?:voce|vc) )?(?:quer(?! dizer)|prefere|deseja|gostaria"
     r"(?! de (?:(?:te|lhe) )?(?:informar|avisar|lembrar|dizer|contar|confirmar|esclarecer"
-    r"|destacar|reforcar|ressaltar|comunicar)))\b"
+    r"|destacar|reforcar|ressaltar|comunicar|deixar claro)))\b"
     r"|(?:(?:voce|vc) )?(?:pode|poderia|consegue) (?:informar|confirmar"
     r"|(?:me|nos) (?:informar|dizer|passar|mandar|enviar|confirmar|contar|explicar|falar))\b"
     r"|(?:which|why|what (?:is|are|was|do|does|would|can you|size|colou?r|time|kind)|what['’]s)\b"
     r"|how (?:can|may|much|many|long|do|does|about|is|are|was)\b"
-    r"|(?:would|could|do|does|did|are|is|shall|should|can|may) (?:you|your|we|i|it|that|there)\b"
+    r"|(?:would|could|do|does|did|are|is|shall|can|may) (?:you|your|we|i|it|that|there)\b"
+    r"|should (?:your|we|i|it|that|there)\b"  # "Should you cancel, ..." is a condition
 )
+# Asking for the customer's own data is a request even when a tag closes it.
+_DATA_REQUEST_RE = re.compile(
+    r"(?:(?:voce|vc) )?(?:pode|poderia|consegue) (?:me |nos )?"
+    r"(?:informar|dizer|passar|mandar|enviar|confirmar) (?:(?:o|a|os|as|uma?|seus?|suas?) )*"
+    r"(?:nome|cep|cpf|cnpj|e-?mail|telefone|celular|endereco|numero|codigo|protocolo|dados"
+    r"|foto|print|comprovante)\b"
+    r"|(?:can|could) you (?:send|give|tell|confirm|share)(?: me| us)?(?: with)? (?:your|the) "
+    r"(?:full )?(?:name|e-?mail|phone|address|order number|zip(?: code)?|details)\b"
+)
+_PLEASE = ("por favor", "por gentileza", "please")
 # "Garantia Vitalícia, quer contratar?": an offer, so what precedes it names nobody.
 _OFFERS_RE = re.compile(r"(?:(?:voce|vc) )?(?:quer|prefere|deseja|gostaria)\b|would\b|shall\b")
+_TITLED_RE = re.compile(
+    r"(?:(?:[Ss]ra?|[Dd]ra?|Mrs?|Ms)\b\.?|(?:[Dd]ona|[Dd]outora?|[Ss]enhora?)\b)"
+)
+# "Tamanho 38, 39 ou 40?" offers a choice. "R$ 9,90, à vista ou em 2x?" states a price.
+_OPTION_RE = re.compile(r"(?:[^\W\d_]+ )?\d{1,3}[a-z]{0,2}")
+_PRICE_RE = re.compile(r"[$€£%]|\b(?:gratis|gratuit[oa]s?|sem|free)\b")
 # "Se o pedido atrasou, quer que eu verifique?": a condition asserts nothing.
 _CONDITION_RE = re.compile(
     r"(?:se|caso|quando|antes|depois|assim que|if|when|once|before|after)\b"
@@ -236,9 +258,12 @@ _TAG_RE = re.compile(
     r"|certo|correto|pode ser|sim|nao e|entendeu|right|correct|alright)$"
 )
 _INCOMPLETE_RE = re.compile(
-    r"\b(?:voce|vc|ja|esta|estao|tudo|fica|ficou|ficaram|chegou|chegaram|veio|vieram|foi|foram|deu"
+    r"\b(?:(?<!pra )(?<!para )(?<!com )(?<!de )(?:voce|vc)|ja|seria|continua|be|esta|estao"
+    r"|tudo|fica|ficou|ficaram|chegou|chegaram|veio|vieram|foi|foram|deu"
     r"|is|are|was|were|everything|arrived?)$"
 )
+# "Is Tuesday ok?" asks from its first word.
+_AUXILIARY_RE = re.compile(r"(?:is|are|was|were|does|did|would|could|do (?:you|we|i|they))\b")
 
 
 # -- replies that only say yes ------------------------------------------------
@@ -246,14 +271,19 @@ _INCOMPLETE_RE = re.compile(
 _YES_RE = re.compile(
     r"(?:sim|claro|com certeza|certamente|sem duvidas?|sem problemas?"
     r"|yes|sure|of course|absolutely|certainly|definitely|no problem)(?: que sim)?"
-    r"|(?:\w+ ){1,3}sim|sim(?: \w+){1,3}"
 )
 # "Claro! Um momento." and "Claro! Como posso ajudar?" have not answered yet.
 _NOT_YET_RE = re.compile(
-    r"(?:so )?um (?:momento|instante|minut)|one moment|deixa comigo|vou\b|let me\b"
+    r"(?:so )?um (?:momento|instante|minut)|one moment|deixa comigo"
+    r"|vou (?:verificar|consultar|conferir|checar)|let me (?!know)"
     r"|como posso|em que posso|how (?:can|may) i"
 )
-_MORE_HELP_RE = re.compile(r"\b(?:algo mais|mais alguma|alguma duvida|anything else)\b")
+# Questions that leave the yes standing, unlike "qual o número do pedido?".
+_FOLLOW_UP_RE = re.compile(
+    r"(?:(?:voce|vc) )?(?:quer|gostaria|prefere|deseja) que eu\b|would you like me to\b"
+    r"|posso (?!saber|ter|pedir)|(?:shall|should|can|may) i (?!have|get|ask)"
+    r"|.*\b(?:algo mais|outra coisa|mais alguma|alguma duvida|anything else)\b"
+)
 
 
 def _fold(text: str) -> str:
@@ -279,28 +309,53 @@ def claim_text(sentence: str) -> str:
     ]
     start = _skip_opening(text, folded, breaks)
     end = _drop_closing(text, folded, breaks, start)
+    # "Yes, of course." asserts no more than "Of course." does: see bare_yes().
+    if _YES_RE.fullmatch(_trimmed(folded[start:_trim(folded, start, end)])):
+        return ""
     return text[start:end].strip()
 
 
-def is_bare_yes(answer: str) -> bool:
-    """Whether a reply says yes and nothing else ("Claro, sem problemas!").
+def opens_politely(sentence: str) -> bool:
+    """Whether a sentence starts with a greeting, a welcome, thanks or "one moment"."""
+    folded = _fold(unicodedata.normalize("NFC", sentence or ""))
+    pos = _SYMBOLS_RE.match(folded).end()
+    return any(
+        pattern.match(folded, pos)
+        for pattern in (_GREETING_RE, _LEAD_IN_RE, _OPEN_COURTESY_RE, _NOT_YET_RE)
+    )
 
-    Alone, each of those phrases is courtesy. As the whole reply to "posso
-    cancelar sem pagar?" they grant something, with no source behind it.
+
+def bare_yes(answer: str) -> str:
+    """The phrase that says yes in a reply that says nothing else, or "".
+
+    "Claro, sem problemas!" is courtesy beside a fact. As the whole reply to
+    "posso cancelar sem pagar?" it grants something, with no source behind it.
     """
-    yes = False
-    for part in _BREAK_RE.split(unicodedata.normalize("NFC", answer or "")):
-        clause = _trimmed(_fold(part))
-        if _NOT_YET_RE.match(clause):
-            return False
-        if _YES_RE.fullmatch(clause):
-            yes = True
-        elif not (
-            len(clause.split()) <= 2
-            or _SMALL_TALK_RE.fullmatch(clause)
-            or _MORE_HELP_RE.search(clause)
-        ):
-            return False
+    text = unicodedata.normalize("NFC", answer or "")
+    folded = _fold(text)
+    yes = ""
+    start = clause_start = 0
+    said_yes = False
+    for match in [*_BREAK_RE.finditer(text), None]:
+        end = match.start() if match else len(text)
+        clause = _trimmed(folded[clause_start:end])
+        if yes and _NOT_YET_RE.match(clause):
+            return ""
+        said_yes = said_yes or bool(_YES_RE.fullmatch(clause))
+        clause_start = match.end() if match else end
+        if match and not _HARD_RE.search(match.group()):
+            continue
+        if yes and match and "?" in match.group():
+            question = _trimmed(folded[start:end])
+            if not (
+                _FOLLOW_UP_RE.match(question)
+                or _TAG_RE.search(f" {question}")
+                or _SMALL_TALK_RE.fullmatch(clause)
+            ):
+                return ""
+        if said_yes and not yes:
+            yes = text[start:end].strip()
+        start, said_yes = clause_start, False
     return yes
 
 
@@ -406,7 +461,8 @@ def _statement_before_question(
     tag = _TAG_RE.search(folded, tail_start, last)
     if tag:
         said = folded[begin : tag.start()]
-        if _has_figure(said) or (tag["clear"] and not _INCOMPLETE_RE.search(said)):
+        asserts = not _INCOMPLETE_RE.search(said) and not _AUXILIARY_RE.match(said)
+        if _has_figure(said) or (tag["clear"] and asserts):
             return tag.start()
     if not breaks or breaks[-1] is hard:
         return all_question
@@ -418,28 +474,37 @@ def _statement_before_question(
     items = [_trimmed(_fold(item)) for item in _BREAK_RE.split(text[begin:lead_end])]
     asks = _ASKS_RE.match(lead)
     figure = _has_figure(lead)
-    if re.search(r" (?:ou|or) ", tail) and (asks or not figure or _has_figure(tail)):
-        # "Tamanho 38, 39 ou 40?", but not "Frete: R$ 19, pix ou cartão?"
-        listed = items[1:] if asks else items
-        if not _ASKS_RE.match(tail) and all(len(item.split()) <= 2 for item in listed):
+    if re.search(r" (?:ou|or) ", tail) and not _ASKS_RE.match(tail):
+        if asks:
+            choice = all(len(item.split()) <= 2 for item in items[1:])
+        elif figure:
+            choice = _has_figure(tail) and all(_OPTION_RE.fullmatch(item) for item in items)
+        else:
+            choice = all(len(item.split()) <= 2 for item in items) and not _PRICE_RE.search(lead)
+        if choice:
             return all_question
-    if asks and tail in ("por favor", "please"):
+    if tail in _PLEASE and (asks or (not figure and len(items) == 1)):
         return all_question
     if figure:
         return lead_end
+    # "Se cancelar no dia devolvemos tudo, tá?" asserts, however it opens: a tag
+    # or an offer of help asks nothing about it.
+    if _TAG_RE.fullmatch(f" {tail}") or _SMALL_TALK_RE.fullmatch(tail):
+        return all_question if _DATA_REQUEST_RE.match(lead) else lead_end
     if asks:
         return all_question
     if len(items) > 1:
         return lead_end
-    if tail in ("por favor", "please") or _FIRST_NAME_RE.fullmatch(text, tail_start, last):
-        return all_question  # "Ficou alguma dúvida, Maria?"
-    if _ASKS_RE.match(tail) and not _OFFERS_RE.match(tail):
+    if _FIRST_NAME_RE.fullmatch(text, tail_start, last):
+        # "Ficou alguma dúvida, Maria?", but not "É sem custo certo, Maria?"
+        tag = _TAG_RE.search(lead)
+        if tag and not _INCOMPLETE_RE.search(lead[: tag.start()]):
+            return begin + tag.start()
+        return all_question
+    if _ASKS_RE.match(tail) and (not _OFFERS_RE.match(tail) or _TITLED_RE.match(text, begin)):
         name = _NAME_RE.match(text, begin)
         if name and name.end() >= _trim(folded, begin, lead_end):
             return all_question  # "Maria Silva, qual o número do pedido?"
-    # "Se cancelar no dia devolvemos tudo, tá?" asserts; the tag asks nothing.
-    if _TAG_RE.fullmatch(f" {tail}") or _SMALL_TALK_RE.fullmatch(tail):
-        return lead_end
     if _CONDITION_RE.match(lead) or _TOPIC_RE.fullmatch(items[0]):
         return all_question
     return lead_end

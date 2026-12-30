@@ -19,7 +19,7 @@ import re
 from collections import Counter
 from typing import Sequence
 
-from .courtesy import claim_text, is_bare_yes
+from .courtesy import bare_yes, claim_text, opens_politely
 from .textutil import extract_numbers, split_sentences, tokenize
 from .types import ClaimCheck, Chunk
 
@@ -37,16 +37,22 @@ _HEDGE_RE = re.compile(
 
 def is_checkable_claim(sentence: str, *, min_content_tokens: int = 2) -> bool:
     """Whether a sentence asserts something worth verifying."""
-    return _is_checkable(sentence, claim_text(sentence), min_content_tokens)
+    return bool(_claim_to_check(sentence, min_content_tokens))
 
 
-def _is_checkable(sentence: str, claim: str, min_content_tokens: int) -> bool:
-    if not claim:
-        return False
-    # "Claro, às 16h!": taking the courtesy away must not leave a figure too
-    # short to check.
-    text = sentence if extract_numbers(claim) else claim
-    return len(tokenize(text)) >= min_content_tokens
+def _claim_to_check(sentence: str, min_content_tokens: int) -> str:
+    """The claim a sentence makes, or "" if there is nothing to verify."""
+    claim = claim_text(sentence)
+    size = len(tokenize(claim))
+    if not claim or size >= min_content_tokens:
+        return claim
+    # "Claro, pode sim!", "Olá, às 16h!": one word is too little to verify, yet
+    # it may be the whole answer, so the sentence is held to account as it stands.
+    # After a greeting or before a question it is more likely a name ("Oi,
+    # querida!"), unless it is a figure.
+    if not size or (not extract_numbers(claim) and ("?" in sentence or opens_politely(sentence))):
+        return ""
+    return sentence if len(tokenize(sentence)) >= min_content_tokens else ""
 
 
 class GroundingChecker:
@@ -225,18 +231,17 @@ class GroundingChecker:
         """Verify every checkable sentence of a candidate answer.
 
         Each claim is reported without the greeting or closing question that
-        shared its sentence, so courtesy neither hides nor dilutes it.
+        shared its sentence, so courtesy neither hides nor dilutes it. A reply
+        that only says yes ("Claro, sem problemas!") is a claim in itself.
         """
         if not answer or not answer.strip():
             return ()
         idf = self._idf(evidence)
-        checks = tuple(
-            self.check_claim(claim, evidence, idf)
-            for sentence, claim in ((s, claim_text(s)) for s in split_sentences(answer))
-            if _is_checkable(sentence, claim, self.min_content_tokens)
-        )
-        if checks or not is_bare_yes(answer):
+        claims = (_claim_to_check(s, self.min_content_tokens) for s in split_sentences(answer))
+        checks = tuple(self.check_claim(claim, evidence, idf) for claim in claims if claim)
+        if checks:
             return checks
-        if len(tokenize(answer)) < self.min_content_tokens:
+        yes = bare_yes(answer)
+        if len(tokenize(yes)) < max(1, self.min_content_tokens):
             return ()
-        return (self.check_claim(answer.strip(), evidence, idf),)
+        return (self.check_claim(yes, evidence, idf),)
