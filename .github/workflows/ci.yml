@@ -26,7 +26,11 @@ jobs:
       - name: Verify zero runtime dependencies
         run: |
           python - <<'EOF'
-          import tomllib, sys
+          import sys
+          if sys.version_info >= (3, 11):
+              import tomllib
+          else:
+              import tomli as tomllib
           with open("pyproject.toml", "rb") as fh:
               deps = tomllib.load(fh)["project"]["dependencies"]
           if deps:

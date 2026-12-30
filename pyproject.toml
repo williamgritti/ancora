@@ -36,7 +36,11 @@ Changelog = "https://github.com/williamgritti/ancora/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 openai = ["openai>=1.0"]
 anthropic = ["anthropic>=0.39"]
-dev = ["pytest>=7.4", "pytest-cov>=4.1"]
+dev = [
+    "pytest>=7.4",
+    "pytest-cov>=4.1",
+    "tomli>=2.0; python_version < '3.11'",  # tomllib is 3.11+
+]
 
 [project.scripts]
 ancora = "ancora.cli:main"

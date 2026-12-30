@@ -70,8 +70,13 @@ class TestPackaging:
         assert all(p.read_text(encoding="utf-8").strip() for p in shipped)
 
     def test_pyproject_declares_pack_artifacts(self):
-        import tomllib
+        import sys
         from pathlib import Path
+
+        if sys.version_info >= (3, 11):
+            import tomllib
+        else:
+            import tomli as tomllib
 
         root = Path(__file__).resolve().parents[1]
         pyproject = root / "pyproject.toml"
