@@ -240,6 +240,19 @@ ancora audit --kb ./kb --provider anthropic questions.txt --out audit.jsonl
 40 questions | 31 answered | 9 blocked (23% would have been an unverified reply)
 ```
 
+## Use it from an AI agent
+
+An [agent skill](skills/rag-hallucination-audit/SKILL.md) ships in this repository. It
+teaches Claude Code, Codex, Cursor and other `SKILL.md`-compatible agents to check your
+bot's real answers against your documents, run the probes and triage what they find.
+
+```bash
+npx skills add williamgritti/ancora
+```
+
+Or copy `skills/rag-hallucination-audit` into `~/.claude/skills/`. Then ask: *"check these
+chatbot answers against our knowledge base"*.
+
 ## Audit trail
 
 Every answer flattens to a JSON record with the claim-by-claim verdict, the character

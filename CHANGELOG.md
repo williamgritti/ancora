@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `rag-hallucination-audit` agent skill, with a script that checks answers a bot
+  already gave against its knowledge base. It lives in the repository, not in
+  the wheel, and works with the published 0.1.1.
+
 ## 0.1.1
 
 ### Changed
