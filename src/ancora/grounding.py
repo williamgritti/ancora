@@ -20,7 +20,7 @@ from collections import Counter
 from typing import Sequence
 
 from .courtesy import bare_yes, claim_text, opens_politely
-from .textutil import extract_numbers, split_sentences, tokenize
+from .textutil import extract_numbers, split_sentences, split_statements, tokenize
 from .types import ClaimCheck, Chunk
 
 __all__ = ["GroundingChecker", "is_checkable_claim"]
@@ -127,12 +127,32 @@ class GroundingChecker:
         matched = sum(idf.get(t, default_idf) for t in claim_tokens if t in chunk_tokens)
         return matched / total
 
+    def _topic(
+        self, sentence: str, evidence: Sequence[Chunk], idf: dict[str, float]
+    ) -> Chunk | None:
+        """The chunk a sentence is about, among those with figures to compare."""
+        tokens = tokenize(sentence)
+        return max(
+            (chunk for chunk in evidence if extract_numbers(chunk.text)),
+            key=lambda chunk: self._coverage(tokens, set(tokenize(chunk.text)), idf),
+            default=None,
+        )
+
     # -- public API ------------------------------------------------------
 
     def check_claim(
-        self, claim: str, evidence: Sequence[Chunk], idf: dict[str, float] | None = None
+        self,
+        claim: str,
+        evidence: Sequence[Chunk],
+        idf: dict[str, float] | None = None,
+        *,
+        topic: Chunk | None = None,
     ) -> ClaimCheck:
-        """Verify one sentence against the evidence chunks."""
+        """Verify one sentence against the evidence chunks.
+
+        ``topic`` is the chunk that the text around the claim is about. When it
+        fits the claim as well as any other, the claim's figures must be there.
+        """
         idf = idf if idf is not None else self._idf(evidence)
         claim_tokens = tokenize(claim)
         threshold = self.hedged_threshold if _HEDGE_RE.search(claim) else self.support_threshold
@@ -170,6 +190,11 @@ class GroundingChecker:
                 in_scope = [c for s, c in scored if s >= floor]
                 if not in_scope and scored:
                     in_scope = [max(scored, key=lambda pair: pair[0])[1]]
+                # "✅ Aceitamos Pix e cartão ✅ Pix com 10% de desconto": the coupon
+                # page has a 10% discount too, but the reply is about payment.
+                if topic in in_scope:
+                    bar = next(s for s, c in scored if c == topic)
+                    in_scope = [c for s, c in scored if c == topic or s > bar]
                 available: set[str] = set()
                 for chunk in in_scope:
                     available.update(extract_numbers(chunk.text))
@@ -228,7 +253,7 @@ class GroundingChecker:
     def check_answer(
         self, answer: str, evidence: Sequence[Chunk]
     ) -> tuple[ClaimCheck, ...]:
-        """Verify every checkable sentence of a candidate answer.
+        """Verify every checkable statement of a candidate answer.
 
         Each claim is reported without the greeting or closing question that
         shared its sentence, so courtesy neither hides nor dilutes it. A reply
@@ -237,10 +262,16 @@ class GroundingChecker:
         if not answer or not answer.strip():
             return ()
         idf = self._idf(evidence)
-        claims = (_claim_to_check(s, self.min_content_tokens) for s in split_sentences(answer))
-        checks = tuple(self.check_claim(claim, evidence, idf) for claim in claims if claim)
+        checks: list[ClaimCheck] = []
+        for sentence in split_sentences(answer):
+            statements = split_statements(sentence, min_tokens=self.min_content_tokens)
+            # Passed only when needed, for subclasses that override check_claim.
+            extra = {"topic": self._topic(sentence, evidence, idf)} if len(statements) > 1 else {}
+            for statement in statements:
+                if claim := _claim_to_check(statement, self.min_content_tokens):
+                    checks.append(self.check_claim(claim, evidence, idf, **extra))
         if checks:
-            return checks
+            return tuple(checks)
         yes = bare_yes(answer)
         if len(tokenize(yes)) < max(1, self.min_content_tokens):
             return ()

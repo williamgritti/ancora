@@ -19,6 +19,7 @@ __all__ = [
     "normalize",
     "tokenize",
     "split_sentences",
+    "split_statements",
     "extract_numbers",
     "canonical_number",
     "stem",
@@ -167,6 +168,121 @@ def split_sentences(text: str) -> list[str]:
             if line:
                 out.append(line)
     return out
+
+
+# Chat replies end a statement with an emoji as readily as with a full stop.
+# Arrows are left out: "Prazo → 5 dias" is a label and its value.
+_EMOJI = r"[•|\u203c\u2049\u2139\u2300-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff]"
+_SMILEY = r"[:;=]['’]?-?[)(DP](?!\w)"
+_EMOJI_RE = re.compile(f"{_EMOJI}|{_SMILEY}")
+# Everything that can stand between two statements, quotes and bold included.
+# The other branches are "grátis!O prazo" and "grátis.O prazo".
+_GAP_RE = re.compile(
+    rf"(?:{_EMOJI}|{_SMILEY}|[\s\ufe0f\u200d*_~\"'“”‘’«»()\[\]¡¿·–—-])+"
+    r"|(?<=[!…])(?=[^\W\d_])|(?<=\?)(?=[A-ZÀ-ÖØ-Þ])|(?<=[a-zß-ÿ][.;])(?=[A-ZÀ-ÖØ-Þ])"
+)
+
+# Only consulted before a lowercase letter, where a full stop is less telling.
+_SHORT_FORMS = _ABBREVIATIONS | {
+    "adv", "ap", "approx", "apto", "aprox", "av", "cel", "cia", "co", "cod", "corp", "doc",
+    "docs", "dom", "end", "eng", "est", "excl", "h", "hr", "hrs", "inc", "incl", "max", "min",
+    "mr", "mrs", "ms", "obs", "qua", "qui", "ref", "res", "sab", "seg", "sex", "st", "tel",
+    "ter", "vol",
+}
+
+# Words found beside a figure whatever it is about: units, qualifiers, and the
+# verbs and nouns of "seu pedido chega em até" and "you get it within".
+_GENERIC = frozenset(
+    tokenize(
+        "dia dias útil úteis corridos hora horas h hs min minuto minutos semana semanas mês"
+        " meses ano anos real reais vez vezes x R$ US$ vista apenas somente só até cerca média"
+        " médio normalmente geralmente aproximadamente acima abaixo tudo total você vc vocês"
+        " te lhe casa pedido pedidos produto produtos compra compras item itens encomenda"
+        " recebe receber receberá chega chegam chegar chegará leva levam levar demora demoram"
+        " demorar dura custa custam sai saem sair fica ficam ficar cai vale pode podem entregue"
+        " day days business working hour hours minute minutes week weeks month months year years"
+        " only just up per about around over under usually typically normally get gets it it's"
+        " takes take arrive arrives expect can may costs cost lasts order orders item items product"
+        " products purchase dollars total within door"
+    )
+)
+# "no máximo", "após a confirmação do pagamento": they qualify the figure too.
+_ASIDE_RE = re.compile(
+    r"\b(?:(?:no|ao) (?:minimo|maximo|todo|total)|at (?:least|most)|in total"
+    r"|(?:apos|depois|a partir|a contar|contad[oa]s?|after|from|once|starting)\b[^,.;:!?]*)"
+)
+# Lowercase openings that carry on the phrase before an emoji: "A clínica abre
+# 🏥 de segunda a sexta", "Our team 👩‍💻 is open".
+_CARRIES_ON_RE = re.compile(r"(?:d[aeo]s?|com|é|são|is|are|was|were|of|with|from)\s")
+_MAX_CARRIED_WORDS = 3
+
+
+def split_statements(sentence: str, *, min_tokens: int = 2) -> list[str]:
+    """Split one sentence of a chat reply into the statements it makes.
+
+    :func:`split_sentences` needs a full stop, a space and a capital. Replies
+    often have an emoji, closing bold or a lowercase letter there instead, and
+    a true statement then vouches for the false one it is read with.
+
+    A fragment that does not say what it is about ("São apenas 3 dias úteis")
+    stays with its neighbour, because any page that mentions three days would
+    vouch for it. Every statement is a slice of the sentence.
+    """
+    spans: list[tuple[int, int]] = []
+    start = begin = words = subjects = 0  # of the statement being read
+    has_figure = False
+    for gap in [*_GAP_RE.finditer(sentence), None]:
+        if gap and not _ends_statement(sentence, gap):
+            continue
+        end = gap.start() if gap else len(sentence)
+        fragment = sentence[begin:end]
+        begin = gap.end() if gap else end
+        words += len(tokenize(fragment))
+        subjects += _count_subjects(fragment)
+        has_figure = has_figure or bool(extract_numbers(fragment))
+        if gap and not has_figure and _carries_on(sentence, gap, words):
+            continue
+        if subjects if has_figure else words >= min_tokens:
+            spans.append((start, end))
+        elif spans:
+            spans[-1] = (spans[-1][0], end)
+        elif gap:
+            continue  # nothing to join yet
+        else:
+            spans.append((start, end))
+        start, words, subjects, has_figure = begin, 0, 0, False
+    return [sentence[start:end] for start, end in spans]
+
+
+def _ends_statement(sentence: str, gap: re.Match[str]) -> bool:
+    start, end = gap.span()
+    if start == 0 or end == len(sentence):
+        return False
+    before = sentence[start - 1]
+    if _EMOJI_RE.search(gap.group()):
+        return before not in ":,"
+    if before not in ".!?;…":
+        return False
+    if before != ".":
+        return True
+    word = re.split(r"[\s(]", normalize(sentence[max(0, start - 40) : start]).rstrip("."))[-1]
+    if any(ch.isdigit() for ch in word):
+        return True
+    return len(word) > 1 and "." not in word and word not in _SHORT_FORMS
+
+
+def _carries_on(sentence: str, gap: re.Match[str], words: int) -> bool:
+    return (
+        words <= _MAX_CARRIED_WORDS
+        and sentence[gap.start() - 1] not in ".!?;…"
+        and _CARRIES_ON_RE.match(sentence, gap.end()) is not None
+    )
+
+
+def _count_subjects(fragment: str) -> int:
+    """How many words could tell what a figure in the fragment is about."""
+    words = tokenize(_ASIDE_RE.sub(" ", normalize(fragment)))
+    return sum(w not in _GENERIC and not any(ch.isdigit() for ch in w) for w in words)
 
 
 def canonical_number(raw: str) -> str | None:

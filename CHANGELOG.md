@@ -17,7 +17,15 @@
   - a customer's full name in lowercase ("Oi, maria silva!"). Capitalise profile
     names before they reach the prompt or template.
 - `ClaimCheck.claim` no longer includes the greeting or closing question that
-  shared the claim's sentence.
+  shared the claim's sentence, and a sentence with emoji between its statements
+  yields one `ClaimCheck` for each.
+- Unrecognised small talk or a loose paraphrase beside an emoji ("Imprevistos
+  acontecem 💙") is now checked on its own and may cause a handoff, as it already
+  did beside a full stop. Common reactions ("Que pena", "Excelente escolha") are
+  recognised.
+- `GroundingChecker.check_claim` accepts an optional `topic` keyword. `check_answer`
+  passes it only for a sentence with several statements. A subclass that overrides
+  `check_claim` should accept it.
 
 ### Fixed
 - **A greeting switched the gate off for its whole sentence.** "Olá, o prazo é de
@@ -26,6 +34,15 @@
   closing question ("..., certo?", "... 😊 Posso ajudar em algo mais?"). Greetings,
   small talk and questions are now set aside on their own, and the statement
   beside them is checked. Upgrade if your bot greets customers.
+- **An emoji let a true statement vouch for a false one.** In "A troca é sempre
+  grátis! 😊 O prazo de entrega é de 5 dias úteis" the two were scored as one
+  sentence, and the true half carried the other through. A typed smiley, "•", and a
+  full stop followed by bold, quotes, a lowercase letter or no space did the same.
+  Each statement is now checked on its own. A figure that does not say what it is
+  about ("São apenas 3 dias úteis", "Seu pedido chega em 3 dias") is still checked
+  with the words before the emoji. Upgrade if your bot uses emoji.
+- Two true facts from different pages, joined by an emoji, are no longer blocked for
+  not sharing a source.
 - Small talk in a sentence of its own ("Sou a assistente virtual da loja.",
   "Desculpe a demora!") no longer blocks a correct answer.
 - README and demo: the motivating example quoted a support score of 0.80 that the

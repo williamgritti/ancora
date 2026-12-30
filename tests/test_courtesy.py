@@ -224,6 +224,11 @@ def test_only_the_courtesy_is_removed(sentence, claim):
         "Obrigada, maria!",
         "Welcome to Acme, Jason!",
         "Boa noite, professora Cláudia!",
+        "Poxa, que pena!",
+        "Excelente escolha!",
+        "Parabéns pela conclusão!",
+        "Fica tranquila!",
+        "Te esperamos!",
         "Olá, prof. Ana!",
         "Olá, doutora Ana!",
         "Bom dia, família Souza!",
@@ -239,6 +244,14 @@ def test_only_the_courtesy_is_removed(sentence, claim):
 )
 def test_pure_courtesy_and_questions_claim_nothing(text):
     assert not is_checkable_claim(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Parabéns pela aprovação!", "Parabéns pelo reembolso! 🎉", "Boa notícia!", "Great news!"],
+)
+def test_an_announcement_is_not_small_talk(text):
+    assert is_checkable_claim(text)
 
 
 @pytest.mark.parametrize(

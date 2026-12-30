@@ -106,7 +106,7 @@ question
    │                                        │
    └─▶ grounding gate ◀─────────────────────┘
           │
-          ├─ split draft into sentences
+          ├─ split draft into statements
           ├─ set aside greetings, small talk and questions, but not the facts beside them
           ├─ score each claim: IDF-weighted token coverage vs. each chunk
           ├─ NUMERIC GUARD: every figure must appear in a *relevant* chunk
@@ -302,7 +302,9 @@ logs keeping the trailing digits, because masking the last characters of
 - **Not a semantic entailment model.** It catches invention and contradiction of stated
   facts. It will not catch a claim that recombines the source's own vocabulary and
   figures into something false — see the leaked probe above, which is left in the example
-  output deliberately. Nothing cheap does.
+  output deliberately. Nothing cheap does. Nor will it reliably catch a false statement
+  joined to a true one by a comma, a colon, a dash, brackets or "and": the two are scored
+  together.
 - **Not a parser of small talk.** Greetings and closings are recognised from a fixed list in
   Portuguese and English. Small talk outside it is checked like a fact and may cause a
   needless handoff. So may a customer name in lowercase ("Oi, maria silva!") and the part of a
