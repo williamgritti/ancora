@@ -19,7 +19,7 @@ import re
 from collections import Counter
 from typing import Sequence
 
-from .courtesy import claim_text
+from .courtesy import claim_text, is_bare_yes
 from .textutil import extract_numbers, split_sentences, tokenize
 from .types import ClaimCheck, Chunk
 
@@ -37,11 +37,16 @@ _HEDGE_RE = re.compile(
 
 def is_checkable_claim(sentence: str, *, min_content_tokens: int = 2) -> bool:
     """Whether a sentence asserts something worth verifying."""
-    return _is_checkable(claim_text(sentence), min_content_tokens)
+    return _is_checkable(sentence, claim_text(sentence), min_content_tokens)
 
 
-def _is_checkable(claim: str, min_content_tokens: int) -> bool:
-    return bool(claim) and len(tokenize(claim)) >= min_content_tokens
+def _is_checkable(sentence: str, claim: str, min_content_tokens: int) -> bool:
+    if not claim:
+        return False
+    # "Claro, às 16h!": taking the courtesy away must not leave a figure too
+    # short to check.
+    text = sentence if extract_numbers(claim) else claim
+    return len(tokenize(text)) >= min_content_tokens
 
 
 class GroundingChecker:
@@ -225,8 +230,13 @@ class GroundingChecker:
         if not answer or not answer.strip():
             return ()
         idf = self._idf(evidence)
-        return tuple(
+        checks = tuple(
             self.check_claim(claim, evidence, idf)
-            for claim in map(claim_text, split_sentences(answer))
-            if _is_checkable(claim, self.min_content_tokens)
+            for sentence, claim in ((s, claim_text(s)) for s in split_sentences(answer))
+            if _is_checkable(sentence, claim, self.min_content_tokens)
         )
+        if checks or not is_bare_yes(answer):
+            return checks
+        if len(tokenize(answer)) < self.min_content_tokens:
+            return ()
+        return (self.check_claim(answer.strip(), evidence, idf),)

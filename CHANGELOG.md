@@ -8,10 +8,14 @@
   the wheel, and works with the published 0.1.1.
 
 ### Changed
-- Expect some new handoffs from bots that greet: sentences that used to skip the
-  gate now meet the same support and relevance thresholds as any other. Customer
-  data repeated back ("Seu pedido é o 48213, certo?") is handed off too, because
-  no source contains it.
+- Expect some new handoffs: sentences that used to skip the gate now meet the
+  same support and relevance thresholds as any other. That includes
+  - customer data repeated back ("Seu pedido é o 48213, certo?"), because no
+    source contains it;
+  - the part of a closing question before its last comma ("Vou te transferir
+    para um atendente, tudo bem?");
+  - a customer's full name in lowercase ("Oi, maria silva!"). Capitalise profile
+    names before they reach the prompt or template.
 - `ClaimCheck.claim` no longer includes the greeting or closing question that
   shared the claim's sentence.
 

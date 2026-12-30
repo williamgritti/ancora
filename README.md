@@ -305,8 +305,9 @@ logs keeping the trailing digits, because masking the last characters of
   output deliberately. Nothing cheap does.
 - **Not a parser of small talk.** Greetings and closings are recognised from a fixed list in
   Portuguese and English. Small talk outside it is checked like a fact and may cause a
-  needless handoff. Text inside a question, a condition that opens one, and a claim run into
-  a thank-you with no punctuation or figure are not checked.
+  needless handoff. So may a customer name in lowercase ("Oi, maria silva!") and the part of a
+  closing question before its last comma. Text inside a question, a condition that opens
+  one, and a claim run into a thank-you with no punctuation or figure are not checked.
 - **Not a jailbreak or prompt-injection defence.** Different problem, different layer.
 
 Being explicit about the boundary is the point. A guardrail that overstates its coverage
