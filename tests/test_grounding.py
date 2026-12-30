@@ -1,5 +1,7 @@
 """Tests for the grounding gate — the heart of the library."""
 
+from pathlib import Path
+
 import pytest
 
 from ancora.chunking import chunk_documents
@@ -36,7 +38,7 @@ class TestNumericGuard:
         assert not check.unsupported_numbers
 
     def test_wrong_number_is_rejected_despite_high_lexical_support(self, checker, evidence):
-        """The motivating case: 80% lexical overlap, wrong figure, must fail."""
+        """The motivating case: every word matches, wrong figure, must fail."""
         check = checker.check_claim("O prazo de entrega e de 3 dias uteis.", evidence)
         assert not check.supported
         assert "3" in check.unsupported_numbers
@@ -138,6 +140,18 @@ class TestClaimFiltering:
     def test_empty_is_not_a_claim(self):
         assert not is_checkable_claim("")
         assert not is_checkable_claim("   ")
+
+
+class TestReadmeExample:
+    def test_motivating_case_matches_the_readme(self, checker):
+        source = chunk_documents(
+            [Document(id="faq", text="O prazo de entrega padrão é de 5 dias úteis.")]
+        )
+        (check,) = checker.check_answer("O prazo de entrega é de 3 dias úteis.", source)
+        readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+        assert f"claim:         {check.claim}\n" in readme
+        assert f"support_score: {check.support_score:.2f}\n" in readme
+        assert f"reason:        {check.reason}\n" in readme
 
 
 class TestCheckAnswer:

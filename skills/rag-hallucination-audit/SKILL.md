@@ -49,8 +49,11 @@ python scripts/check_answers.py --kb ./knowledge-base answers.jsonl --out result
 ```
 
 Each answer is reported as `pass`, `flag` or `unchecked`. `unchecked` means that it held no
-verifiable claim (a greeting, a question), so do not count it as verified. Exit codes: `0`
-nothing flagged, `3` something flagged, `1` bad input.
+verifiable claim (a greeting, a question), so do not count it as verified. In ancora-rag
+0.1.1 a greeting or closing question also hides any fact in its sentence ("Olá, o prazo é de
+3 dias"), so on that version read every `unchecked` answer by hand, and check sentences that
+open with a greeting or thanks or that end in a question, even in answers marked `pass`.
+Exit codes: `0` nothing flagged, `3` something flagged, `1` bad input.
 
 Transcripts often hold personal data. Keep the input and results out of version control, and
 strip names, phone numbers and order numbers that the check does not need.

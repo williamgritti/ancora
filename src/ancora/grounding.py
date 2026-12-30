@@ -19,23 +19,12 @@ import re
 from collections import Counter
 from typing import Sequence
 
+from .courtesy import claim_text
 from .textutil import extract_numbers, split_sentences, tokenize
 from .types import ClaimCheck, Chunk
 
 __all__ = ["GroundingChecker", "is_checkable_claim"]
 
-
-# Sentences that carry no verifiable content. Checking them produces noise:
-# a greeting has no support in a knowledge base and never should.
-_NON_CLAIM_PATTERNS = (
-    r"^(ola|oi|bom dia|boa tarde|boa noite|hello|hi|hey|ciao|buongiorno)\b",
-    r"^(obrigad|thank|grazie|de nada|you're welcome|disponha)",
-    r"^(posso ajudar|precisa de mais|anything else|algo mais|mais alguma)",
-    r"^(claro|certamente|com certeza|sure|of course|certo)\b[.!,]?$",
-    r"^(vou verificar|deixa comigo|um momento|one moment|let me check)",
-    r"\?$",  # questions assert nothing
-)
-_NON_CLAIM_RE = re.compile("|".join(_NON_CLAIM_PATTERNS), re.IGNORECASE)
 
 # Hedges do not make a sentence unverifiable, but they do lower the bar for
 # how confidently it must be supported.
@@ -48,14 +37,11 @@ _HEDGE_RE = re.compile(
 
 def is_checkable_claim(sentence: str, *, min_content_tokens: int = 2) -> bool:
     """Whether a sentence asserts something worth verifying."""
-    text = (sentence or "").strip()
-    if not text:
-        return False
-    from .textutil import normalize
+    return _is_checkable(claim_text(sentence), min_content_tokens)
 
-    if _NON_CLAIM_RE.search(normalize(text)):
-        return False
-    return len(tokenize(text)) >= min_content_tokens
+
+def _is_checkable(claim: str, min_content_tokens: int) -> bool:
+    return bool(claim) and len(tokenize(claim)) >= min_content_tokens
 
 
 class GroundingChecker:
@@ -231,12 +217,16 @@ class GroundingChecker:
     def check_answer(
         self, answer: str, evidence: Sequence[Chunk]
     ) -> tuple[ClaimCheck, ...]:
-        """Verify every checkable sentence of a candidate answer."""
+        """Verify every checkable sentence of a candidate answer.
+
+        Each claim is reported without the greeting or closing question that
+        shared its sentence, so courtesy neither hides nor dilutes it.
+        """
         if not answer or not answer.strip():
             return ()
         idf = self._idf(evidence)
         return tuple(
-            self.check_claim(sentence, evidence, idf)
-            for sentence in split_sentences(answer)
-            if is_checkable_claim(sentence, min_content_tokens=self.min_content_tokens)
+            self.check_claim(claim, evidence, idf)
+            for claim in map(claim_text, split_sentences(answer))
+            if _is_checkable(claim, self.min_content_tokens)
         )
