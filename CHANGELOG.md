@@ -7,6 +7,10 @@
   already gave against its knowledge base. It lives in the repository, not in
   the wheel, and works with the published 0.1.1.
 
+### Fixed
+- The test suite and CI failed on Python 3.10, which has no `tomllib`. They use
+  `tomli` there, as a development dependency only.
+
 ## 0.1.1
 
 ### Changed
