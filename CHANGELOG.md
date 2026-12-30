@@ -7,7 +7,30 @@
   already gave against its knowledge base. It lives in the repository, not in
   the wheel, and works with the published 0.1.1.
 
+### Changed
+- Expect some new handoffs: sentences that used to skip the gate now meet the
+  same support and relevance thresholds as any other. That includes
+  - customer data repeated back ("Seu pedido é o 48213, certo?"), because no
+    source contains it;
+  - the part of a closing question before its last comma ("Vou te transferir
+    para um atendente, tudo bem?");
+  - a customer's full name in lowercase ("Oi, maria silva!"). Capitalise profile
+    names before they reach the prompt or template.
+- `ClaimCheck.claim` no longer includes the greeting or closing question that
+  shared the claim's sentence.
+
 ### Fixed
+- **A greeting switched the gate off for its whole sentence.** "Olá, o prazo é de
+  3 dias úteis" was delivered unchecked because it starts with "Olá". The same
+  happened after thanks and "vou verificar", and to a statement followed by a
+  closing question ("..., certo?", "... 😊 Posso ajudar em algo mais?"). Greetings,
+  small talk and questions are now set aside on their own, and the statement
+  beside them is checked. Upgrade if your bot greets customers.
+- Small talk in a sentence of its own ("Sou a assistente virtual da loja.",
+  "Desculpe a demora!") no longer blocks a correct answer.
+- README and demo: the motivating example quoted a support score of 0.80 that the
+  library never produced (it is 1.00), and comparisons with other checkers that
+  were never measured.
 - The test suite and CI failed on Python 3.10, which has no `tomllib`. They use
   `tomli` there, as a development dependency only.
 

@@ -19,23 +19,12 @@ import re
 from collections import Counter
 from typing import Sequence
 
+from .courtesy import bare_yes, claim_text, opens_politely
 from .textutil import extract_numbers, split_sentences, tokenize
 from .types import ClaimCheck, Chunk
 
 __all__ = ["GroundingChecker", "is_checkable_claim"]
 
-
-# Sentences that carry no verifiable content. Checking them produces noise:
-# a greeting has no support in a knowledge base and never should.
-_NON_CLAIM_PATTERNS = (
-    r"^(ola|oi|bom dia|boa tarde|boa noite|hello|hi|hey|ciao|buongiorno)\b",
-    r"^(obrigad|thank|grazie|de nada|you're welcome|disponha)",
-    r"^(posso ajudar|precisa de mais|anything else|algo mais|mais alguma)",
-    r"^(claro|certamente|com certeza|sure|of course|certo)\b[.!,]?$",
-    r"^(vou verificar|deixa comigo|um momento|one moment|let me check)",
-    r"\?$",  # questions assert nothing
-)
-_NON_CLAIM_RE = re.compile("|".join(_NON_CLAIM_PATTERNS), re.IGNORECASE)
 
 # Hedges do not make a sentence unverifiable, but they do lower the bar for
 # how confidently it must be supported.
@@ -48,14 +37,22 @@ _HEDGE_RE = re.compile(
 
 def is_checkable_claim(sentence: str, *, min_content_tokens: int = 2) -> bool:
     """Whether a sentence asserts something worth verifying."""
-    text = (sentence or "").strip()
-    if not text:
-        return False
-    from .textutil import normalize
+    return bool(_claim_to_check(sentence, min_content_tokens))
 
-    if _NON_CLAIM_RE.search(normalize(text)):
-        return False
-    return len(tokenize(text)) >= min_content_tokens
+
+def _claim_to_check(sentence: str, min_content_tokens: int) -> str:
+    """The claim a sentence makes, or "" if there is nothing to verify."""
+    claim = claim_text(sentence)
+    size = len(tokenize(claim))
+    if not claim or size >= min_content_tokens:
+        return claim
+    # "Claro, pode sim!", "Olá, às 16h!": one word is too little to verify, yet
+    # it may be the whole answer, so the sentence is held to account as it stands.
+    # After a greeting or before a question it is more likely a name ("Oi,
+    # querida!"), unless it is a figure.
+    if not size or (not extract_numbers(claim) and ("?" in sentence or opens_politely(sentence))):
+        return ""
+    return sentence if len(tokenize(sentence)) >= min_content_tokens else ""
 
 
 class GroundingChecker:
@@ -231,12 +228,20 @@ class GroundingChecker:
     def check_answer(
         self, answer: str, evidence: Sequence[Chunk]
     ) -> tuple[ClaimCheck, ...]:
-        """Verify every checkable sentence of a candidate answer."""
+        """Verify every checkable sentence of a candidate answer.
+
+        Each claim is reported without the greeting or closing question that
+        shared its sentence, so courtesy neither hides nor dilutes it. A reply
+        that only says yes ("Claro, sem problemas!") is a claim in itself.
+        """
         if not answer or not answer.strip():
             return ()
         idf = self._idf(evidence)
-        return tuple(
-            self.check_claim(sentence, evidence, idf)
-            for sentence in split_sentences(answer)
-            if is_checkable_claim(sentence, min_content_tokens=self.min_content_tokens)
-        )
+        claims = (_claim_to_check(s, self.min_content_tokens) for s in split_sentences(answer))
+        checks = tuple(self.check_claim(claim, evidence, idf) for claim in claims if claim)
+        if checks:
+            return checks
+        yes = bare_yes(answer)
+        if len(tokenize(yes)) < max(1, self.min_content_tokens):
+            return ()
+        return (self.check_claim(yes, evidence, idf),)

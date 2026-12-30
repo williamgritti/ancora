@@ -139,7 +139,12 @@ def generate_probes(
     factual: list[tuple[str, Chunk]] = []
 
     for chunk in chunks:
-        sentences = [s for s in split_sentences(chunk.text) if is_checkable_claim(s)]
+        # An FAQ heading ("Comprei há 7 dias, posso trocar?") is not a fact.
+        sentences = [
+            s
+            for s in split_sentences(chunk.text)
+            if is_checkable_claim(s) and not s.rstrip(" *_").endswith("?")
+        ]
         rng.shuffle(sentences)
         for sentence in sentences[:per_chunk]:
             question = _question_for(sentence)

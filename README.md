@@ -33,19 +33,18 @@ Model says:
 
 > O prazo de entrega é de **3 dias úteis**.
 
-That sentence is **80% lexically identical** to the source. Embedding similarity puts it
-around 0.97. Every similarity-based checker on the market passes it. An LLM-as-judge
-frequently passes it too, because it "looks right".
+**Every word** of that sentence is in the source. Only the figure changed, so a check that
+measures word overlap has no reason to stop it.
 
 Ancora rejects it:
 
 ```
-[FAIL] 'O prazo de entrega e de 3 dias uteis.'
-       support_score = 0.80
-       reason: numbers not present in any source: 3
+claim:         O prazo de entrega é de 3 dias úteis.
+support_score: 1.00
+reason:        numbers not present in any relevant source: 3
 ```
 
-Lexical support was high. The number was wrong. **The number decides.**
+Lexical support was perfect. The number was wrong. **The number decides.**
 
 ## Install
 
@@ -108,7 +107,7 @@ question
    └─▶ grounding gate ◀─────────────────────┘
           │
           ├─ split draft into sentences
-          ├─ drop non-claims (greetings, questions, "posso ajudar?")
+          ├─ set aside greetings, small talk and questions, but not the facts beside them
           ├─ score each claim: IDF-weighted token coverage vs. each chunk
           ├─ NUMERIC GUARD: every figure must appear in a *relevant* chunk
           ├─ RELEVANCE GATE: does the answer address the question at all?
@@ -304,6 +303,11 @@ logs keeping the trailing digits, because masking the last characters of
   facts. It will not catch a claim that recombines the source's own vocabulary and
   figures into something false — see the leaked probe above, which is left in the example
   output deliberately. Nothing cheap does.
+- **Not a parser of small talk.** Greetings and closings are recognised from a fixed list in
+  Portuguese and English. Small talk outside it is checked like a fact and may cause a
+  needless handoff. So may a customer name in lowercase ("Oi, maria silva!") and the part of a
+  closing question before its last comma. Text inside a question, a condition that opens
+  one, and a claim run into a thank-you with no punctuation or figure are not checked.
 - **Not a jailbreak or prompt-injection defence.** Different problem, different layer.
 
 Being explicit about the boundary is the point. A guardrail that overstates its coverage

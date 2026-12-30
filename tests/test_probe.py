@@ -36,6 +36,19 @@ class TestGeneration:
         faithful = {p.candidate for p in probes if p.kind == "faithful"}
         assert all(p.candidate not in faithful for p in numeric)
 
+    def test_faq_questions_are_not_facts(self):
+        kb = Ancora.from_texts(
+            {"faq": "Comprei há 7 dias, ainda posso trocar?\nTrocas em até 7 dias corridos."}
+        )
+        probes = generate_probes(kb.retriever.chunks)
+        assert any(p.kind == "numeric" for p in probes)
+        assert not any("?" in p.candidate for p in probes)
+
+    def test_faq_answers_beside_their_question_are_facts(self):
+        kb = Ancora.from_texts({"faq": "**Qual o prazo?** O prazo de entrega é de 5 dias úteis."})
+        kinds = {p.kind for p in generate_probes(kb.retriever.chunks)}
+        assert {"faithful", "numeric"} <= kinds
+
     def test_deterministic_for_a_seed(self, kb):
         a = generate_probes(kb.retriever.chunks, seed=11)
         b = generate_probes(kb.retriever.chunks, seed=11)

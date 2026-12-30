@@ -1,4 +1,4 @@
-"""Watch the gate catch hallucinations that similarity checks let through.
+"""Watch the gate stop hallucinations before they reach a customer.
 
     python examples/demo.py
 
@@ -21,7 +21,7 @@ CASES: list[tuple[str, str, str]] = [
     (
         "qual o prazo de entrega?",
         "O prazo de entrega é de 3 dias úteis.",
-        "WRONG NUMBER — 80% lexically identical to the source",
+        "WRONG NUMBER — every word is in the source, the figure is not",
     ),
     (
         "quanto custa o frete?",
@@ -78,8 +78,7 @@ def main() -> None:
         for check in answer.claim_checks:
             if not check.supported:
                 print(f"           {YELLOW}└─ {check.reason}{RESET}")
-                print(f"              {DIM}(lexical support was {check.support_score:.2f} —"
-                      f" a similarity checker would have passed this){RESET}")
+                print(f"              {DIM}(lexical support was {check.support_score:.2f}){RESET}")
         print()
 
     total = delivered + blocked
