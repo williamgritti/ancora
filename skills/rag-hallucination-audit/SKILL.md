@@ -54,7 +54,9 @@ verifiable claim (a greeting, a question), so do not count it as verified. In an
 3 dias"), so on that version read every `unchecked` answer by hand, and check sentences that
 open with a greeting, thanks or "vou verificar", or that end in a question, even in answers
 marked `pass`. On 0.1.1, also read by hand any `pass` answer with an emoji between two
-statements: they are scored as one, so a true statement can hide a false one.
+statements, because they are scored as one and a true statement can hide a false one, and
+any with a sentence that gives a figure without saying what it is about ("São 3 dias
+úteis."), because any page with that figure vouches for it.
 Exit codes: `0` nothing flagged, `3` something flagged, `1` bad input.
 
 Transcripts often hold personal data. Keep the input and results out of version control, and

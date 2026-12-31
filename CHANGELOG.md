@@ -6,6 +6,12 @@
 - `rag-hallucination-audit` agent skill, with a script that checks answers a bot
   already gave against its knowledge base. It lives in the repository, not in
   the wheel, and works with the published 0.1.1.
+- `GroundingChecker.check_answer` accepts an optional `question` keyword, which
+  `Ancora.ask` fills in. Pass it if you call the checker yourself: without it, a
+  reply that is only a figure ("São 3 dias úteis.") passes if any page mentions it.
+- `ClaimCheck.context`, also in `Answer.to_dict()`: the statement or question that a
+  figure without a subject was read with. Empty for other claims, and when the source
+  gives the figure away from the sentences about that subject.
 
 ### Changed
 - Expect some new handoffs: sentences that used to skip the gate now meet the
@@ -19,6 +25,15 @@
 - `ClaimCheck.claim` no longer includes the greeting or closing question that
   shared the claim's sentence, and a sentence with emoji between its statements
   yields one `ClaimCheck` for each.
+- Expect a handoff when a figure without a subject ("São 5 dias úteis.") follows a
+  statement or question about something else, or when its unit, currency or condition
+  is not in the source ("5 dias corridos" for "5 dias úteis", "5% após a assinatura").
+- A reply that is only a figure ("São 5 dias úteis.") is no longer off topic when the
+  source gives that figure in the sentence about the customer's question.
+- If you subclass `GroundingChecker`: a figure without a subject no longer goes through
+  `check_claim`, unless no page is about its subject.
+- If you set a threshold on `Answer.confidence`: the `support_score` of such a figure
+  measures `context`, not the claim, so correct replies may score lower than before.
 - Unrecognised small talk or a loose paraphrase beside an emoji ("Imprevistos
   acontecem 💙") is now checked on its own and may cause a handoff, as it already
   did beside a full stop. Common reactions ("Que pena", "Excelente escolha") are
@@ -41,6 +56,16 @@
   Each statement is now checked on its own. A figure that does not say what it is
   about ("São apenas 3 dias úteis", "Seu pedido chega em 3 dias") is still checked
   with the words before the emoji. Upgrade if your bot uses emoji.
+- **A figure without a subject passed if any page mentioned it.** In "O prazo de
+  entrega é ótimo. São 3 dias úteis." the second sentence was checked alone, and a
+  payments page with "3 dias úteis" vouched for it. A sentence that gives a figure
+  without saying what it is about ("São 3 dias", "It costs $15", "O valor é R$ 15")
+  is now compared with what the page about the statement, heading or question before
+  it says, or the page about what the customer asked. If no page is about any of them,
+  it is checked alone, as before.
+- A figure of a single word ("$99.", "São 10%.") was not checked at all.
+- A question that ends in a circled number ("Quer o plano ①?") made the gate loop
+  forever. This never reached a release.
 - Two true facts from different pages, joined by an emoji, are no longer blocked for
   not sharing a source.
 - Small talk in a sentence of its own ("Sou a assistente virtual da loja.",

@@ -5,10 +5,13 @@ import pytest
 
 from ancora.textutil import (
     canonical_number,
+    condition_words,
     extract_numbers,
+    measures,
     normalize,
     split_sentences,
     split_statements,
+    subject_words,
     tokenize,
 )
 
@@ -230,3 +233,60 @@ class TestSplitStatements:
 
     def test_abbreviation_before_an_emoji_still_ends_the_statement(self):
         assert len(split_statements(f"Loja Sol Ltda. 😊 {TRUE}")) == 2
+
+
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        ("São 5 dias úteis após a confirmação do pagamento", []),
+        ("O valor é de aproximadamente R$ 15", []),
+        ("It should take no more than 5 business days", []),
+        ("Após 10 dias sem pagar o plano é cancelado", ["sem", "pagar", "plano", "cancelado"]),
+        ("After 10 days without payment, it is locked", ["without", "payment", "locked"]),
+    ],
+)
+def test_subject_words(text, words):
+    assert subject_words(text) == tokenize(" ".join(words))
+
+
+@pytest.mark.parametrize(
+    "text, kinds",
+    [
+        ("R$ 24,90", {"real"}),
+        ("15 reais", {"real"}),
+        ("It costs $15", {"dollar"}),
+        ("US$ 15 ou 15 dólares", {"dollar"}),
+        ("€15 or £15", {"euro", "pound"}),
+        ("R$ 99 mensais, na mensalidade", {"real", "month"}),
+        ("a weekly fee, billed annually", {"week", "year"}),
+        ("5%", {"percentage"}),
+        ("10 por cento", {"percentage"}),
+        ("5 dias úteis", {"day", "working"}),
+        ("14 months", {"month"}),
+        ("das 9h às 19h30", {"hour"}),
+        ("às 8:30", {"hour"}),
+        ("2 pm", {"hour"}),
+        ("3 unidades", set()),
+    ],
+)
+def test_measures(text, kinds):
+    assert measures(text) == kinds
+
+
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        ("São 5 dias úteis após a confirmação do pagamento", ["confirmacao", "pagamento"]),
+        ("5% after the signature", ["signature"]),
+        ("É a partir das 14h", []),
+        ("After 3 business days", []),
+        ("São no máximo 5 dias úteis", []),
+    ],
+)
+def test_condition_words(text, words):
+    assert condition_words(text) == tokenize(" ".join(words))
+
+
+def test_a_plan_named_business_is_a_subject():
+    assert subject_words("The Business plan") == tokenize("Business plan")
+    assert subject_words("It takes 5 business days") == []

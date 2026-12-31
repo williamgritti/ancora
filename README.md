@@ -108,6 +108,7 @@ question
           │
           ├─ split draft into statements
           ├─ set aside greetings, small talk and questions, but not the facts beside them
+          ├─ read a bare figure ("It takes 3 days") with the statement or question it is about
           ├─ score each claim: IDF-weighted token coverage vs. each chunk
           ├─ NUMERIC GUARD: every figure must appear in a *relevant* chunk
           ├─ RELEVANCE GATE: does the answer address the question at all?
@@ -304,7 +305,12 @@ logs keeping the trailing digits, because masking the last characters of
   figures into something false — see the leaked probe above, which is left in the example
   output deliberately. Nothing cheap does. Nor will it reliably catch a false statement
   joined to a true one by a comma, a colon, a dash, brackets or "and": the two are scored
-  together.
+  together. A figure without a subject ("It takes 3 days") is compared with the sentence of
+  the source that best fits the statement or question it goes with. If several fit equally
+  well, any of their figures passes. If none has such a figure, others on the page count, and
+  if no page is about them, so does any page. One more word ("São 15 dias de antecedência")
+  makes it a claim of its own, which any retrieved passage that says so vouches for. A
+  sentence whose only content is one word that is not a figure ("É grátis.") is not checked.
 - **Not a parser of small talk.** Greetings and closings are recognised from a fixed list in
   Portuguese and English. Small talk outside it is checked like a fact and may cause a
   needless handoff. So may a customer name in lowercase ("Oi, maria silva!") and the part of a
