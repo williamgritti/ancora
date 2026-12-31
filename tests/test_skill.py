@@ -3,10 +3,12 @@
 import importlib.util
 import json
 import re
+import runpy
 from pathlib import Path
 
 import pytest
 
+import ancora
 from ancora.packs import available_packs
 
 ROOT = Path(__file__).parent.parent
@@ -65,3 +67,20 @@ def test_skill_metadata_and_pack_list_match_the_package():
     assert len(re.search(r"^description: (.+)$", text, re.M).group(1)) <= 1024
     listed = re.search(r"^Packs: (.+)\.$", text, re.M).group(1)
     assert re.findall(r"`(\w+)`", listed) == available_packs()
+
+
+@pytest.mark.parametrize("version", ["0.1.0", "0.1.1"])
+def test_refuses_versions_that_miss_wrong_figures(monkeypatch, version):
+    monkeypatch.setattr(ancora, "__version__", version)
+    script = SKILL / "scripts" / "check_answers.py"
+    with pytest.raises(SystemExit, match=f"{version} is too old"):
+        runpy.run_path(str(script))
+
+
+def test_the_version_is_the_same_everywhere():
+    def find(path, pattern):
+        return re.search(pattern, (ROOT / path).read_text(encoding="utf-8"), re.M).group(1)
+
+    assert find("pyproject.toml", r'^version = "(.+)"$') == ancora.__version__
+    released = find("CHANGELOG.md", r"^## (\d.+)$")
+    assert released == ancora.__version__
