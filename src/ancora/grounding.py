@@ -17,10 +17,18 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from typing import Sequence
+from typing import NamedTuple, Sequence
 
 from .courtesy import bare_yes, claim_text, opens_politely
-from .textutil import extract_numbers, split_sentences, split_statements, tokenize
+from .textutil import (
+    condition_words,
+    extract_numbers,
+    measures,
+    split_sentences,
+    split_statements,
+    subject_words,
+    tokenize,
+)
 from .types import ClaimCheck, Chunk
 
 __all__ = ["GroundingChecker", "is_checkable_claim"]
@@ -40,6 +48,21 @@ def is_checkable_claim(sentence: str, *, min_content_tokens: int = 2) -> bool:
     return bool(_claim_to_check(sentence, min_content_tokens))
 
 
+# Enough of a statement to tell what the next one is about.
+_MAX_CONTEXT = 300
+# How many statements back the subject of a figure may be, and how many of the
+# things that the customer asks about it may answer.
+_MAX_SUBJECTS = 3
+_PRICES = {"real", "dollar", "euro", "pound", "percentage"}
+_LIST_NUMBER_RE = re.compile(r"[\s*]*\d{1,2}[\s*.):]*")
+_QUESTION_PARTS_RE = re.compile(r"[?.!;,\n]| (?:e|and) ")
+_ASKING_RE = re.compile(
+    r"\b(?:qua(?:l|is|ndo)|q(?:ua)?n?t[oa]s?|que horas|como|onde|saber"
+    r"|what|which|when|how|where|know)\b",
+    re.IGNORECASE,
+)
+
+
 def _claim_to_check(sentence: str, min_content_tokens: int) -> str:
     """The claim a sentence makes, or "" if there is nothing to verify."""
     claim = claim_text(sentence)
@@ -53,6 +76,91 @@ def _claim_to_check(sentence: str, min_content_tokens: int) -> str:
     if not size or (not extract_numbers(claim) and ("?" in sentence or opens_politely(sentence))):
         return ""
     return sentence if len(tokenize(sentence)) >= min_content_tokens else ""
+
+
+class _Line(NamedTuple):
+    """One sentence of the evidence."""
+
+    chunk_id: str
+    words: list[str]
+    numbers: set[str]
+    measures: set[str]
+
+    def gives(self, kinds: set[str]) -> bool:
+        """Whether it has a figure of one of these kinds, or any if there are none."""
+        return bool(self.measures & kinds if kinds else self.numbers)
+
+
+def _figure_alone(text: str) -> bool:
+    """Whether a statement gives a figure without saying what it is about."""
+    # "São 3:" counts the list that follows.
+    return bool(extract_numbers(text)) and not subject_words(text) and not text.endswith(":")
+
+
+def _asked(question: str) -> list[str]:
+    """What the customer asks about: not the boleto in "Paguei no boleto, qual o prazo?"."""
+    sentences = [s for s in re.findall(r"[^?.!;\n]+\??", question) if claim_text(s.rstrip("?"))]
+    asking = [s for s in sentences if "?" in s or _ASKING_RE.search(s)] or sentences
+    parts: list[str] = []
+    for sentence in asking:
+        word = _ASKING_RE.search(sentence)  # what comes before is a remark
+        parts += _QUESTION_PARTS_RE.split(sentence[word.start() if word else 0 :])
+    parts = [part.strip()[:_MAX_CONTEXT] for part in parts]
+    return [part for part in parts if claim_text(part)][-_MAX_SUBJECTS:]
+
+
+def _best_lines(page: Sequence[_Line], about: Sequence[str]) -> list[int]:
+    """Where a page has the most words of a subject.
+
+    Each word counts the same: "Pro" is on more pages than "plans", but
+    "Pro: $29" fits "the Pro plan" as well as the heading "Plans" does.
+    """
+    scores = [len(set(about).intersection(line.words)) for line in page]
+    best = max(scores, default=0)
+    return [n for n, score in enumerate(scores) if score and score == best]
+
+
+def _lines_beside(
+    page: Sequence[_Line], places: Sequence[int], kinds: set[str], *, strict: bool
+) -> list[_Line]:
+    """The lines at these places that give such a figure, best with the same unit.
+
+    With ``strict``, a similar unit will not do.
+    """
+    given = [page[n] for n in places if page[n].gives(kinds)]
+    same_unit = [line for line in given if kinds <= line.measures]
+    if same_unit or not given:
+        return same_unit
+    if strict:
+        return []
+    # "Cancele em até 7 dias. O dinheiro volta em 10 dias úteis."
+    after = [page[n + 1] for n in places if n + 1 < len(page)]
+    return [line for line in after if kinds <= line.measures] or given
+
+
+def _next_lines(page: Sequence[_Line], places: Sequence[int], kinds: set[str]) -> list[_Line]:
+    """The first line with a figure of one of these kinds after each of these places."""
+    found: set[int] = set()
+    wanted, following = set(places), -1
+    for n in range(len(page) - 1, -1, -1):  # once, however many places there are
+        if page[n].gives(kinds):
+            following = n
+        if n in wanted and following >= 0:
+            found.add(following)
+    return [page[n] for n in sorted(found)]
+
+
+def _missing(claimed: Sequence[str], available: set[str]) -> tuple[str, ...]:
+    """The numbers of a claim that its source does not have."""
+    # A bare percentage is also satisfied by the plain number appearing in the
+    # source ("30%" vs "30 por cento").
+    return tuple(
+        dict.fromkeys(
+            n
+            for n in claimed
+            if n not in available and not (n.endswith("%") and n[:-1] in available)
+        )
+    )
 
 
 class GroundingChecker:
@@ -127,6 +235,137 @@ class GroundingChecker:
         matched = sum(idf.get(t, default_idf) for t in claim_tokens if t in chunk_tokens)
         return matched / total
 
+    @staticmethod
+    def _subject(statement: str, text: str, idf: dict[str, float]) -> str:
+        """What a statement tells the next one it is about, or ""."""
+        # "E a entrega?" claims nothing, but the figure after it answers it.
+        # "Olá, tudo bem?" would be left out as a statement too.
+        about = (text or claim_text(statement.replace("?", ".")))[-_MAX_CONTEXT:]
+        # "Entrega:" is a heading, "Maria!" is a name.
+        return about if any(word in idf for word in subject_words(about)) else ""
+
+    @staticmethod
+    def _pages(evidence: Sequence[Chunk]) -> list[list[_Line]]:
+        """The documents of the evidence, sentence by sentence."""
+        pages: dict[str, list[_Line]] = {}
+        for chunk in sorted(evidence, key=lambda chunk: chunk.start):
+            for text in split_sentences(chunk.text):
+                line = _Line(chunk.id, tokenize(text), set(extract_numbers(text)), measures(text))
+                pages.setdefault(chunk.doc_id, []).append(line)
+        return list(pages.values())
+
+    def _check_figure(
+        self,
+        figure: str,
+        subjects: Sequence[str],
+        questions: Sequence[str],
+        pages: Sequence[list[_Line]],
+        idf: dict[str, float],
+    ) -> ClaimCheck | None:
+        """Verify a figure as a claim about what the reply was talking about.
+
+        The nearest of ``subjects`` whose page has figures of that kind (a price, a
+        number of days) decides. If none has, the figure may answer any of the
+        customer's ``questions``. None means that no page is about them.
+        """
+        for subject in subjects:
+            check = self._check_about(figure, subject, pages, idf)
+            if check:
+                return check
+        answers = [self._check_about(figure, asked, pages, idf) for asked in questions]
+        checks = sorted(filter(None, answers), key=lambda check: not check.supported)
+        if checks or not subjects:
+            return checks[0] if checks else None
+        return ClaimCheck(
+            claim=figure,
+            supported=False,
+            support_score=0.0,
+            unsupported_numbers=tuple(dict.fromkeys(extract_numbers(figure))),
+            reason=f'no relevant source gives such a figure (read with "{subjects[0]}")',
+            context=subjects[0],
+        )
+
+    @staticmethod
+    def _check_alone(figure: str, pages: Sequence[list[_Line]]) -> ClaimCheck | None:
+        """Reject a figure that no page has, whatever it is about."""
+        numbers = set().union(*(line.numbers for page in pages for line in page))
+        missing = _missing(extract_numbers(figure), numbers)
+        if not missing:
+            return None
+        return ClaimCheck(
+            claim=figure,
+            supported=False,
+            support_score=0.0,
+            unsupported_numbers=missing,
+            reason=f"numbers not present in any relevant source: {', '.join(missing)}",
+        )
+
+    def _check_about(
+        self,
+        figure: str,
+        subject: str,
+        pages: Sequence[list[_Line]],
+        idf: dict[str, float],
+        *,
+        beside: bool = False,
+    ) -> ClaimCheck | None:
+        """Look for a figure where the page about a subject gives one of its kind.
+
+        That is in the sentences about the subject, else in the next one that has
+        such a figure, else anywhere on the page. With ``beside``, only the first
+        will do. None means that there is no such figure to compare with.
+        """
+        about = subject_words(subject)
+        kinds = measures(figure)
+
+        def fit(page: list[_Line]) -> tuple[float, bool, int]:
+            words = [word for line in page for word in line.words]
+            priced = any(page[n].gives(kinds) for n in _best_lines(page, about))
+            # "Refunds: within 30 days of delivery" mentions delivery too, but later.
+            first = next((n for n, word in enumerate(words) if word in about), len(words))
+            return self._coverage(about, set(words), idf), priced, -first
+
+        page = max(pages, key=fit, default=[])
+        near = _best_lines(page, about)
+        claimed = extract_numbers(figure)
+        price = kinds & _PRICES
+        # "Custa R$ 70 e dura 50 minutos": the source may say so in two sentences.
+        two = price and kinds - price and len(set(claimed)) > 1
+        lines: list[_Line] = []
+        close = True
+        for wanted in [price, kinds - price] if two else [kinds]:
+            given = _lines_beside(page, near, wanted, strict=beside)
+            if not given and not beside:
+                close = False
+                given = _next_lines(page, near, wanted)
+                given = given or [line for line in page if line.gives(wanted)]
+            lines += given
+        if not near or not lines:
+            return None
+
+        missing = _missing(claimed, set().union(*(line.numbers for line in lines)))
+        found = [line for line in lines if any(not _missing([n], line.numbers) for n in claimed)]
+        sources = {line.chunk_id for line in found}
+        units = set().union(*(line.measures for line in page if line.chunk_id in sources))
+        condition = condition_words(figure)
+        if missing:
+            reason = "numbers not present in any relevant source: " + ", ".join(missing)
+        elif condition and not any(set(condition).intersection(line.words) for line in page):
+            reason = "the source does not mention the condition"  # "5% after the signature"
+        elif not kinds <= units:
+            reason = "the source uses another unit"  # "14 months" for "14 days"
+        else:
+            reason = ""
+        return ClaimCheck(
+            claim=figure,
+            supported=not reason,
+            support_score=fit(page)[0],
+            supporting_chunk_ids=() if reason else tuple(sorted(sources)),
+            unsupported_numbers=missing,
+            reason=reason and f'{reason} (read with "{subject}")',
+            context=subject if close else "",
+        )
+
     def _topic(
         self, sentence: str, evidence: Sequence[Chunk], idf: dict[str, float]
     ) -> Chunk | None:
@@ -198,14 +437,7 @@ class GroundingChecker:
                 available: set[str] = set()
                 for chunk in in_scope:
                     available.update(extract_numbers(chunk.text))
-                missing = [n for n in claimed if n not in available]
-                # A bare percentage is also satisfied by the plain number
-                # appearing in the source ("30%" vs "30 por cento").
-                missing = [
-                    n for n in missing
-                    if not (n.endswith("%") and n[:-1] in available)
-                ]
-                unsupported_numbers = tuple(dict.fromkeys(missing))
+                unsupported_numbers = _missing(claimed, available)
 
         if unsupported_numbers:
             return ClaimCheck(
@@ -251,25 +483,59 @@ class GroundingChecker:
         return self._coverage(question_tokens, set(tokenize(answer)), idf)
 
     def check_answer(
-        self, answer: str, evidence: Sequence[Chunk]
+        self, answer: str, evidence: Sequence[Chunk], *, question: str = ""
     ) -> tuple[ClaimCheck, ...]:
         """Verify every checkable statement of a candidate answer.
 
         Each claim is reported without the greeting or closing question that
         shared its sentence, so courtesy neither hides nor dilutes it. A reply
         that only says yes ("Claro, sem problemas!") is a claim in itself.
+
+        "São 3 dias úteis." alone is true of any page that mentions three days,
+        so it is checked against what the page about the reply's subject, or about
+        the customer's ``question``, says on it.
         """
         if not answer or not answer.strip():
             return ()
         idf = self._idf(evidence)
         checks: list[ClaimCheck] = []
+        said: list[tuple[str, Chunk | None]] = []  # statement, and what its sentence is about
         for sentence in split_sentences(answer):
             statements = split_statements(sentence, min_tokens=self.min_content_tokens)
-            # Passed only when needed, for subclasses that override check_claim.
-            extra = {"topic": self._topic(sentence, evidence, idf)} if len(statements) > 1 else {}
-            for statement in statements:
-                if claim := _claim_to_check(statement, self.min_content_tokens):
-                    checks.append(self.check_claim(claim, evidence, idf, **extra))
+            topic = self._topic(sentence, evidence, idf) if len(statements) > 1 else None
+            said += [(statement, topic) for statement in statements]
+
+        questions = _asked(question)
+        subjects: list[str] = []  # nearest first
+        beside = ""  # the statement just before, if it has a figure of its own
+        pages = self._pages(evidence)
+        for n, (statement, topic) in enumerate(said, 1):
+            text = claim_text(statement)
+            claim = _claim_to_check(statement, self.min_content_tokens)
+            listed = _LIST_NUMBER_RE.fullmatch(text) and n < len(said)
+            if self.require_numeric_support and _figure_alone(text) and not listed:
+                check = None
+                if beside and measures(text):
+                    # "A consulta dura 50 minutos. Custa R$ 200.", but not "O Pix tem
+                    # 5% de desconto. São 5 dias úteis."
+                    check = self._check_about(text, beside, pages, idf, beside=True)
+                check = check or self._check_figure(text, subjects, questions, pages, idf)
+                if not check and not claim:  # "$99.": too short for check_claim
+                    check = self._check_alone(text, pages)
+                if check:
+                    checks.append(check)
+                    continue
+            else:
+                found = self._subject(statement, text, idf)
+                beside = found if extract_numbers(text) else ""
+                if found and not beside:
+                    subjects = [found, *subjects][:_MAX_SUBJECTS]
+                elif text.endswith(":") and not found:
+                    subjects = []  # a section that the pages do not name
+            if claim:
+                # Passed only when needed, for subclasses that override check_claim.
+                extra = {"topic": topic} if topic else {}
+                checks.append(self.check_claim(claim, evidence, idf, **extra))
         if checks:
             return tuple(checks)
         yes = bare_yes(answer)

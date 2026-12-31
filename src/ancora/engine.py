@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from inspect import signature
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -118,7 +119,11 @@ class Ancora:
         prompt = build_prompt(question, [c.text for c in evidence])
         draft = (provider.complete(prompt, system=self.system_prompt) or "").strip()
 
-        claim_checks = self.checker.check_answer(draft, evidence)
+        # A checker written for an earlier version does not take the question.
+        params = signature(self.checker.check_answer, follow_wrapped=False).parameters
+        asks = "question" in params or any(p.kind is p.VAR_KEYWORD for p in params.values())
+        extra = {"question": question} if asks else {}
+        claim_checks = self.checker.check_answer(draft, evidence, **extra)
         action, verdict, confidence = decide(
             policy=self.policy,
             best_retrieval_score=best_score,
@@ -130,7 +135,9 @@ class Ancora:
         # a rejected answer has a more specific verdict worth keeping.
         relevance = 1.0
         if action is Action.ANSWER and self.policy.min_relevance > 0 and claim_checks:
-            relevance = self.checker.relevance(question, draft, evidence)
+            # "5%." does answer "Tem desconto no Pix?", the question it was read with.
+            said = " ".join([draft, *(check.context for check in claim_checks)])
+            relevance = self.checker.relevance(question, said, evidence)
             if relevance < self.policy.min_relevance:
                 action = (
                     Action.ESCALATE if self.policy.escalate_to_human else Action.REFUSE

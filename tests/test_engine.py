@@ -1,8 +1,10 @@
+import functools
 import json
 
 import pytest
 
 from ancora import Ancora, EchoProvider, Policy, ScriptedProvider
+from ancora.grounding import GroundingChecker
 from ancora.types import Action, Verdict
 
 KB = {
@@ -38,6 +40,62 @@ class TestHappyPath:
 
 
 class TestRejection:
+    def test_a_figure_alone_must_answer_the_question(self):
+        shop = Ancora.from_texts(
+            {
+                "entrega": "A entrega do pedido leva 5 dias úteis.",
+                "pagamento": "O boleto do pedido vence em 3 dias úteis.",
+            }
+        )
+        question = "Em quantos dias úteis é a entrega do pedido?"
+        for days, delivered in ((5, True), (3, False)):
+            provider = ScriptedProvider([f"São {days} dias úteis."])
+            assert shop.ask(question, provider=provider).is_answerable is delivered
+
+    @pytest.mark.parametrize("reply", ["{}.", "Sim, {}.", "Tem sim! São {}."])
+    def test_a_short_answer_with_the_right_figure_is_on_topic(self, reply):
+        shop = Ancora.from_texts(
+            {"pix": "O Pix tem 5% de desconto.", "cupom": "O cupom dá 10% de desconto."}
+        )
+        for figure, delivered in (("5%", True), ("10%", False)):
+            answer = shop.ask("Tem Pix?", provider=ScriptedProvider([reply.format(figure)]))
+            assert answer.is_answerable is delivered
+            assert answer.to_dict()["claim_checks"][0]["context"] == "Tem Pix"
+
+    def test_a_figure_from_elsewhere_on_the_page_is_not_on_topic(self):
+        kb = Ancora.from_texts(
+            {"plans": "The Pro plan includes support.\nShipping costs $15.", "faq": "We ship."}
+        )
+        for reply in ("It costs $15.", "$15."):
+            answer = kb.ask("How much is the Pro plan?", provider=ScriptedProvider([reply]))
+            assert not answer.is_answerable
+
+    def test_a_checker_that_does_not_take_the_question_still_works(self):
+        class Older(GroundingChecker):
+            def check_answer(self, answer, evidence):
+                return super().check_answer(answer, evidence)
+
+        wrapped = GroundingChecker()
+        wrapped.check_answer = functools.wraps(wrapped.check_answer)(
+            lambda answer, evidence: GroundingChecker().check_answer(answer, evidence)
+        )
+        for checker in (Older(), wrapped):
+            kb = Ancora.from_texts(KB, checker=checker)
+            provider = ScriptedProvider(["O prazo de entrega e de 5 dias uteis."])
+            assert kb.ask("qual o prazo?", provider=provider).is_answerable
+
+    def test_a_checker_that_passes_everything_on_gets_the_question(self):
+        class Logged(GroundingChecker):
+            def check_answer(self, *args, **kwargs):
+                return super().check_answer(*args, **kwargs)
+
+        kb = Ancora.from_texts(
+            {"entrega": "A entrega leva 5 dias.", "pagamento": "O boleto vence em 3 dias."},
+            checker=Logged(),
+        )
+        answer = kb.ask("E a entrega?", provider=ScriptedProvider(["São 3 dias."]))
+        assert not answer.is_answerable and "E a entrega" in answer.claim_checks[0].reason
+
     def test_wrong_number_escalates(self, kb):
         provider = ScriptedProvider(["O prazo de entrega e de 3 dias uteis."])
         answer = kb.ask("qual o prazo?", provider=provider)

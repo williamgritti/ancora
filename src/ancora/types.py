@@ -93,6 +93,12 @@ class ClaimCheck:
     supporting_chunk_ids: tuple[str, ...] = ()
     unsupported_numbers: tuple[str, ...] = ()
     reason: str = ""
+    context: str = ""
+    """What a figure without a subject is about: a statement of the reply, or the question.
+
+    ``support_score`` then says how well the sources cover this text, not the claim.
+    Empty if they only give such a figure away from the sentences about it.
+    """
 
 
 @dataclass
@@ -155,6 +161,7 @@ class Answer:
                     "supporting_chunk_ids": list(cc.supporting_chunk_ids),
                     "unsupported_numbers": list(cc.unsupported_numbers),
                     "reason": cc.reason,
+                    "context": cc.context,
                 }
                 for cc in self.claim_checks
             ],

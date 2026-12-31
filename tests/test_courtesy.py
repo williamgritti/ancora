@@ -324,6 +324,13 @@ def test_a_yes_beside_a_fact_leaves_the_fact_to_decide(evidence):
     assert [c.supported for c in GroundingChecker().check_answer(answer, evidence)] == [True]
 
 
+@pytest.mark.parametrize("text", ["Quer o plano ①?", "Olá! Prefere a opção ②?"])
+def test_a_symbol_that_counts_as_a_digit_does_not_hang(evidence, text):
+    answer = f"O prazo de entrega é de 5 dias úteis. {text}"
+    checks = GroundingChecker().check_answer(answer, evidence)
+    assert checks[0].supported
+
+
 def test_zero_minimum_tokens_still_skips_greetings(evidence):
     checker = GroundingChecker(min_content_tokens=0)
     checks = checker.check_answer("Olá! O prazo de entrega é de 5 dias úteis.", evidence)

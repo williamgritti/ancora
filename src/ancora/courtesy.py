@@ -436,7 +436,9 @@ def _drop_closing(text: str, folded: str, breaks: list[tuple[int, int, bool]], s
         clause = folded[clause_start:last]
 
         if "?" in folded[last:end]:
-            end = _statement_before_question(text, folded, pending, start, clause_start, last)
+            cut = _statement_before_question(text, folded, pending, start, clause_start, last)
+            # "Quer o plano ①?": the symbol ends a clause and is a digit too.
+            end = cut if cut < end else pending[-1][0]
         elif pending and (
             _SMALL_TALK_RE.fullmatch(clause)
             or (

@@ -20,6 +20,9 @@ __all__ = [
     "tokenize",
     "split_sentences",
     "split_statements",
+    "subject_words",
+    "condition_words",
+    "measures",
     "extract_numbers",
     "canonical_number",
     "stem",
@@ -200,16 +203,51 @@ _GENERIC = frozenset(
         " te lhe casa pedido pedidos produto produtos compra compras item itens encomenda"
         " recebe receber receberá chega chegam chegar chegará leva levam levar demora demoram"
         " demorar dura custa custam sai saem sair fica ficam ficar cai vale pode podem entregue"
-        " day days business working hour hours minute minutes week weeks month months year years"
+        " day days hour hours minute minutes week weeks month months year years"
         " only just up per about around over under usually typically normally get gets it it's"
         " takes take arrive arrives expect can may costs cost lasts order orders item items product"
         " products purchase dollars total within door"
     )
 )
+# After a full stop these do not name a subject either: "O valor é R$ 15.",
+# "Ela custa R$ 15.", "The price is $15."
+_NAMELESS = _GENERIC | frozenset(
+    tokenize(
+        "ele ela eles elas isso esse essa este esta prazo tempo período previsão estimativa"
+        " valor preço custo taxa menos torno quase exatamente costuma costumam estimamos pronto"
+        " they them this that these those time wait price fee roughly approximately exactly"
+        " more than should will ll means receive dólar dólares euro euros pounds"
+    )
+)
+# "5 business days", but not "the Business plan".
+_WORKING_RE = re.compile(r"\b(?:business|working)(?= (?:days?|hours?)\b)")
+_UNITS = {
+    token: unit
+    for unit, words in {
+        "minute": "minuto minutos minute minutes min",
+        "hour": "hora horas hour hours h hs",
+        "day": "dia dias diária diárias day days daily",
+        "week": "semana semanas semanal semanais week weeks weekly",
+        "month": "mês meses mensal mensais mensalidade mensalidades month months monthly mo",
+        "year": "ano anos anual anuais anuidade anuidades year years yearly annual annually",
+        "working": "útil úteis business working",
+        "calendar": "corrido corridos calendar",
+    }.items()
+    for token in tokenize(words)
+}
+_MEASURE_RES = {
+    "real": re.compile(r"r\$|\breais\b"),
+    "dollar": re.compile(r"(?<!r)\$|\b(?:dollars?|dolar(?:es)?)\b"),
+    "euro": re.compile(r"€|\beuros?\b"),
+    "pound": re.compile(r"£|\bpounds?\b"),
+    "percentage": re.compile(r"%|\bpor cento\b|\bpercent\b"),
+    "hour": re.compile(r"\d ?(?:h(?:\d\d)?|am|pm)\b|\d:\d\d"),
+}
 # "no máximo", "após a confirmação do pagamento": they qualify the figure too.
 _ASIDE_RE = re.compile(
     r"\b(?:(?:no|ao) (?:minimo|maximo|todo|total)|at (?:least|most)|in total"
-    r"|(?:apos|depois|a partir|a contar|contad[oa]s?|after|from|once|starting)\b[^,.;:!?]*)"
+    r"|(?:apos|depois|a partir|a contar|contad[oa]s?|after|from|once|starting)\b"
+    r"(?P<condition>[^,.;:!?]*))"
 )
 # Lowercase openings that carry on the phrase before an emoji: "A clínica abre
 # 🏥 de segunda a sexta", "Our team 👩‍💻 is open".
@@ -238,7 +276,7 @@ def split_statements(sentence: str, *, min_tokens: int = 2) -> list[str]:
         fragment = sentence[begin:end]
         begin = gap.end() if gap else end
         words += len(tokenize(fragment))
-        subjects += _count_subjects(fragment)
+        subjects += len(subject_words(fragment, generic=_GENERIC))
         has_figure = has_figure or bool(extract_numbers(fragment))
         if gap and not has_figure and _carries_on(sentence, gap, words):
             continue
@@ -279,10 +317,39 @@ def _carries_on(sentence: str, gap: re.Match[str], words: int) -> bool:
     )
 
 
-def _count_subjects(fragment: str) -> int:
-    """How many words could tell what a figure in the fragment is about."""
-    words = tokenize(_ASIDE_RE.sub(" ", normalize(fragment)))
-    return sum(w not in _GENERIC and not any(ch.isdigit() for ch in w) for w in words)
+def subject_words(text: str, *, generic: frozenset[str] = _NAMELESS) -> list[str]:
+    """The words that could tell what a figure in the text is about.
+
+    Empty for "it takes 3 days" and "o valor é R$ 15", which leave that to the
+    sentence before.
+    """
+    text = _WORKING_RE.sub(" ", _ASIDE_RE.sub(_open_aside, normalize(text)))
+    words = tokenize(text)
+    return [w for w in words if w not in generic and not _has_digit(w)]
+
+
+def condition_words(text: str) -> list[str]:
+    """What a figure is said to depend on: "a confirmação do pagamento" in
+    "são 5 dias após a confirmação do pagamento"."""
+    text = _WORKING_RE.sub(" ", normalize(text))
+    found = (aside["condition"] or "" for aside in _ASIDE_RE.finditer(text))
+    return [w for w in tokenize(" ".join(found)) if w not in _NAMELESS and not _has_digit(w)]
+
+
+def _open_aside(aside: re.Match[str]) -> str:
+    """Keep "o plano é cancelado" in "Após 10 dias sem pagar o plano é cancelado"."""
+    return f" {aside['condition']} " if _has_digit(aside.group()) else " "
+
+
+def _has_digit(text: str) -> bool:
+    return any(ch.isdigit() for ch in text)
+
+
+def measures(text: str) -> set[str]:
+    """What the figures in a text measure: money, a percentage, hours, days..."""
+    folded = normalize(text)
+    found = {_UNITS[w] for w in tokenize(folded) if w in _UNITS}
+    return found | {name for name, pattern in _MEASURE_RES.items() if pattern.search(folded)}
 
 
 def canonical_number(raw: str) -> str | None:
