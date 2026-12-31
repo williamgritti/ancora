@@ -107,10 +107,15 @@ _SMALL_TALK_RE = re.compile(
             r"prazer(?: em (?:te |lhe )?(?:ajudar|atender|conhecer|falar com)(?: voce)?)?",
             r"que bom (?:falar com|ter|ver|receber) (?:voce|vc)(?: (?:por )?aqui| de volta)?",
             r"que bom que (?:voce )?(?:gostou|entrou em contato|deu certo)",
-            r"(?:otima|boa) pergunta|(?:great|good) question",
+            # Not "boa notícia" or "parabéns pela aprovação": those announce a fact.
+            r"(?:que )?(?:otima|boa|excelente) (?:pergunta|escolha|ideia)",
+            r"(?:great|good|excellent) (?:question|choice|idea)",
+            r"parabens(?: pel[ao] (?:sua )?(?:compra|escolha|conclusao|conquista|iniciativa))?",
+            r"congrat(?:ulation)?s",
             r"(?:it['’]s )?(?:nice|good|great) to (?:hear from|meet|see) you",
             # empathy and apologies
-            r"(?:fique|pode ficar) tranquil[oa]|nao se preocupe|don['’]t worry",
+            r"(?:fique|fica|pode ficar) tranquil[oa]|nao se preocupe|don['’]t worry",
+            r"(?:poxa |puxa )?que pena",
             r"entendo (?:a )?(?:sua )?(?:preocupacao|frustracao|situacao|duvida)",
             r"i (?:completely |totally )?understand(?: your (?:concern|frustration))?",
             r"we appreciate your (?:business|patience|interest|feedback)",
@@ -160,7 +165,8 @@ _SMALL_TALK_RE = re.compile(
             r"have an? (?:great|nice|good|lovely|wonderful|amazing) "
             r"(?:day|one|evening|afternoon|week|weekend)",
             r"volte sempre|conte (?:sempre )?(?:conosco|comigo|com a gente)",
-            r"ate (?:logo|mais|breve|a proxima)|take care",
+            r"ate (?:logo|mais|breve|a proxima)|take care|see you(?: soon)?",
+            r"(?:te )?esperamos(?: por)?(?: voce| vc)?|boa sorte|good luck",
             r"enjoy your (?:day|purchase|weekend)",
         ]
     )

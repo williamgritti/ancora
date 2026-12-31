@@ -53,7 +53,8 @@ verifiable claim (a greeting, a question), so do not count it as verified. In an
 0.1.1 a greeting or closing question also hides any fact in its sentence ("Olá, o prazo é de
 3 dias"), so on that version read every `unchecked` answer by hand, and check sentences that
 open with a greeting, thanks or "vou verificar", or that end in a question, even in answers
-marked `pass`.
+marked `pass`. On 0.1.1, also read by hand any `pass` answer with an emoji between two
+statements: they are scored as one, so a true statement can hide a false one.
 Exit codes: `0` nothing flagged, `3` something flagged, `1` bad input.
 
 Transcripts often hold personal data. Keep the input and results out of version control, and

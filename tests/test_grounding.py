@@ -184,3 +184,117 @@ class TestValidation:
     def test_invalid_thresholds_rejected(self, bad):
         with pytest.raises(ValueError):
             GroundingChecker(support_threshold=bad)
+
+
+class TestStatementsSharingASentence:
+    """A true statement used to vouch for the false one an emoji away."""
+
+    RIGHT = "O prazo de entrega padrão é de 5 dias úteis para todo o Brasil"
+
+    @pytest.fixture
+    def shop(self):
+        return chunk_documents(
+            [
+                Document(id="entregas", text=f"{self.RIGHT}."),
+                Document(
+                    id="pagamento",
+                    text="Aceitamos Pix e cartão. Pix tem 5% de desconto. "
+                    "O boleto vence em 3 dias úteis.",
+                ),
+                Document(id="cupom", text="O cupom da primeira compra dá 10% de desconto."),
+                Document(id="trocas", text="Trocas podem ser solicitadas em até 7 dias corridos."),
+            ]
+        )
+
+    @pytest.mark.parametrize("between", ["! 😊 ", " 😊 ", "!😊", " :) ", "!** ", ".” ", "! 🎉🎉 "])
+    @pytest.mark.parametrize("wrong", ["A troca é sempre grátis", "O frete custa R$ 7"])
+    def test_a_false_statement_is_caught_on_either_side(self, checker, shop, between, wrong):
+        checks = checker.check_answer(f"{wrong}{between}{self.RIGHT}.", shop)
+        assert [c.supported for c in checks] == [False, True]
+        checks = checker.check_answer(f"{self.RIGHT}{between}{wrong}.", shop)
+        assert [c.supported for c in checks] == [True, False]
+
+    def test_two_true_statements_from_different_pages_pass(self, checker, shop):
+        answer = f"{self.RIGHT} 😊 Trocas podem ser solicitadas em até 7 dias corridos!"
+        assert [c.supported for c in checker.check_answer(answer, shop)] == [True, True]
+
+    def test_a_figure_is_checked_with_the_subject_before_the_emoji(self, checker, shop):
+        """The payment page has "3 dias úteis", but this is about delivery."""
+        for days, supported in (("5", True), ("3", False)):
+            answer = f"O prazo de entrega é ótimo! 🚚 São {days} dias úteis!"
+            assert [c.supported for c in checker.check_answer(answer, shop)] == [supported]
+
+    @pytest.mark.parametrize(
+        "follow_up", ["O produto chega em {}", "São só {} após a confirmação do pagamento"]
+    )
+    def test_generic_words_do_not_make_a_subject(self, checker, shop, follow_up):
+        for days, supported in (("5 dias úteis", True), ("3 dias úteis", False)):
+            answer = f"O prazo de entrega é ótimo! 😊 {follow_up.format(days)}!"
+            checks = checker.check_answer(answer, shop)
+            assert all(c.supported for c in checks) is supported, answer
+
+    def test_a_short_item_is_not_hidden_by_the_one_before(self, checker, shop):
+        checks = checker.check_answer("O boleto vence em 3 dias úteis 😊 Entrega em 3 dias úteis", shop)
+        assert [c.supported for c in checks] == [True, False]
+
+    def test_a_vague_figure_must_come_from_the_page_the_reply_is_about(self, checker, shop):
+        """Both pages speak of "o prazo", but the reply is about delivery."""
+        refund = Document(id="reembolso", text="O prazo de reembolso é de 10 dias úteis.")
+        pages = [*shop, *chunk_documents([refund])]
+        for days, supported in (("5", True), ("10", False)):
+            answer = f"O prazo de entrega é ótimo! 😊 O prazo é de {days} dias úteis!"
+            assert all(c.supported for c in checker.check_answer(answer, pages)) is supported
+        answer = f"{self.RIGHT} 😊 O prazo de reembolso é de 10 dias úteis"
+        assert [c.supported for c in checker.check_answer(answer, pages)] == [True, True]
+
+    @pytest.mark.parametrize(
+        "extra, discount",
+        [
+            ("", "Pagando com Pix à vista, o desconto na compra é de 8%"),
+            (" O frete custa R$ 20.", "Pix à vista no Brasil tem desconto na compra de 8%"),
+        ],
+        ids=["page without figures", "another page fits better"],
+    )
+    def test_an_overview_page_does_not_block_a_right_figure(self, checker, extra, discount):
+        """It shares the most words with the reply, but not the figure."""
+        overview = "Ajuda: prazo de entrega padrão, pagando com Pix, desconto na compra à vista."
+        delivery = "O prazo de entrega padrão no Brasil é de 5 dias"
+        pages = chunk_documents(
+            [
+                Document(id="ajuda", text=overview + extra),
+                Document(id="entregas", text=f"{delivery}."),
+                Document(id="pagamento", text=f"{discount}."),
+            ]
+        )
+        checks = checker.check_answer(f"{delivery} 😊 {discount}", pages)
+        assert [c.supported for c in checks] == [True, True]
+
+    def test_an_emoji_without_figures_in_the_sources(self, checker):
+        pages = chunk_documents([Document(id="trocas", text="A troca é grátis. O frete é fixo.")])
+        checks = checker.check_answer("A troca é grátis 😊 Frete fixo de R$ 5", pages)
+        assert [c.supported for c in checks] == [True, False]
+
+    def test_the_minimum_length_of_a_claim_applies_to_statements(self, shop):
+        checks = GroundingChecker(min_content_tokens=4).check_answer(
+            f"Troca sempre grátis! 😊 {self.RIGHT}", shop
+        )
+        assert checks[0].claim.startswith("Troca")
+
+    def test_a_checker_that_overrides_check_claim_still_works(self, shop):
+        class Custom(GroundingChecker):
+            def check_claim(self, claim, evidence, idf=None):
+                return super().check_claim(claim, evidence, idf)
+
+        assert all(c.supported for c in Custom().check_answer(f"{self.RIGHT}.", shop))
+
+    def test_a_figure_from_another_page_does_not_pass_for_this_one(self, checker, shop):
+        listed = "✅ Aceitamos Pix e cartão ✅ Pix tem {} de desconto"
+        assert all(c.supported for c in checker.check_answer(listed.format("5%"), shop))
+        checks = checker.check_answer(listed.format("10%"), shop)
+        assert [c.unsupported_numbers for c in checks] == [(), ("10%",)]
+
+    def test_an_emoji_inside_a_statement_changes_nothing(self, checker, shop):
+        words = self.RIGHT.split()
+        for i in range(1, len(words)):
+            answer = " ".join([*words[:i], "🚚", *words[i:]])
+            assert all(c.supported for c in checker.check_answer(answer, shop)), answer
