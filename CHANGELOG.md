@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- `ClaimCheck.claim` may differ from the text of the reply when it comes from a numbered
+  list: a number that was left out of the check is not in it, one that was checked is
+  written "3: Cancelamento", and an item inside a line is a claim of its own. The reply
+  itself is delivered unchanged.
+- A line with only a figure ("3") is checked. It used to pass as the number of an item.
+
+### Fixed
+- **The numbers of a list were checked as facts.** A correct reply was blocked when it
+  numbered its items in most of the ways that models do: "1. **Entrega:** ...", "1) ...",
+  "**1.** ...", "1️⃣ ...", "1 - ...", "Passo 1: ...". A number that opens an item and
+  counts 1, 2, 3... is now left out of the check, and the item is judged as if it had a
+  "-" in its place. The number is still checked when
+  - after "1 - " or "1️⃣ " comes another figure, a price or a word in lowercase ("3 - 5
+    dias úteis", "2 - camas de solteiro");
+  - the sources number everything in the list, as a phone menu or a list of floors does,
+    and give that item another number ("9 para Cancelamento");
+  - the line before the list says to type it ("No telefone, tecle:", "Ramais:").
+
+  In "1. Entrega" and "**1. Entrega**" the number was never checked, and now it is only
+  after a line that says to type it.
+
 ## 0.1.2
 
 ### Added

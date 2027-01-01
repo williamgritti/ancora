@@ -311,6 +311,11 @@ logs keeping the trailing digits, because masking the last characters of
   if no page is about them, so does any page. One more word ("São 15 dias de antecedência")
   makes it a claim of its own, which any retrieved passage that says so vouches for. A
   sentence whose only content is one word that is not a figure ("É grátis.") is not checked.
+- **Not a reader of tables.** A number that opens an item and counts 1, 2, 3... is taken for
+  the number of a list and not checked. Where your documents number everything in the list, as
+  a phone menu does, a wrong number is blocked, except in "1. Vendas" and "**1. Vendas**" or
+  if the documents spell it as a word. The same rule can block a right reply that numbers
+  things 1, 2, 3 when the documents give them room or floor numbers.
 - **Not a parser of small talk.** Greetings and closings are recognised from a fixed list in
   Portuguese and English. Small talk outside it is checked like a fact and may cause a
   needless handoff. So may a customer name in lowercase ("Oi, maria silva!") and the part of a
