@@ -175,13 +175,13 @@ def split_sentences(text: str) -> list[str]:
 
 # Chat replies end a statement with an emoji as readily as with a full stop.
 # Arrows are left out: "Prazo → 5 dias" is a label and its value.
-_EMOJI = r"[•|\u203c\u2049\u2139\u2300-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff]"
+EMOJI = r"[•|\u203c\u2049\u2139\u2300-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff]"
 _SMILEY = r"[:;=]['’]?-?[)(DP](?!\w)"
-_EMOJI_RE = re.compile(f"{_EMOJI}|{_SMILEY}")
+_EMOJI_RE = re.compile(f"{EMOJI}|{_SMILEY}")
 # Everything that can stand between two statements, quotes and bold included.
 # The other branches are "grátis!O prazo" and "grátis.O prazo".
 _GAP_RE = re.compile(
-    rf"(?:{_EMOJI}|{_SMILEY}|[\s\ufe0f\u200d*_~\"'“”‘’«»()\[\]¡¿·–—-])+"
+    rf"(?:{EMOJI}|{_SMILEY}|[\s\ufe0f\u200d*_~\"'“”‘’«»()\[\]¡¿·–—-])+"
     r"|(?<=[!…])(?=[^\W\d_])|(?<=\?)(?=[A-ZÀ-ÖØ-Þ])|(?<=[a-zß-ÿ][.;])(?=[A-ZÀ-ÖØ-Þ])"
 )
 

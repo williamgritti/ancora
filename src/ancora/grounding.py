@@ -20,6 +20,7 @@ from collections import Counter
 from typing import NamedTuple, Sequence
 
 from .courtesy import bare_yes, claim_text, opens_politely
+from .numbering import bullet_lists
 from .textutil import (
     condition_words,
     extract_numbers,
@@ -54,7 +55,8 @@ _MAX_CONTEXT = 300
 # things that the customer asks about it may answer.
 _MAX_SUBJECTS = 3
 _PRICES = {"real", "dollar", "euro", "pound", "percentage"}
-_LIST_NUMBER_RE = re.compile(r"[\s*]*\d{1,2}[\s*.):]*")
+# The number of an item that bullet_lists left alone, as in a list that starts at 2.
+_LIST_NUMBER_RE = re.compile(r"[\s*]*\d{1,2}[\s*]*[.):][\s*.):]*")
 _QUESTION_PARTS_RE = re.compile(r"[?.!;,\n]| (?:e|and) ")
 _ASKING_RE = re.compile(
     r"\b(?:qua(?:l|is|ndo)|q(?:ua)?n?t[oa]s?|que horas|como|onde|saber"
@@ -497,6 +499,7 @@ class GroundingChecker:
         """
         if not answer or not answer.strip():
             return ()
+        answer = bullet_lists(answer, [chunk.text for chunk in evidence])
         idf = self._idf(evidence)
         checks: list[ClaimCheck] = []
         said: list[tuple[str, Chunk | None]] = []  # statement, and what its sentence is about
