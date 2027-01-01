@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 ### Added
 - `rag-hallucination-audit` agent skill, with a script that checks answers a bot
   already gave against its knowledge base. It lives in the repository, not in
-  the wheel, and works with the published 0.1.1.
+  the wheel, and needs `ancora-rag` 0.1.2 or later.
 - `GroundingChecker.check_answer` accepts an optional `question` keyword, which
   `Ancora.ask` fills in. Pass it if you call the checker yourself: without it, a
   reply that is only a figure ("São 3 dias úteis.") passes if any page mentions it.

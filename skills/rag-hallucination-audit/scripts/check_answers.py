@@ -12,10 +12,14 @@ import json
 import sys
 from pathlib import Path
 
+INSTALL = 'run: python -m pip install --upgrade "ancora-rag>=0.1.2"'
+
 try:
-    from ancora import Ancora, ScriptedProvider
+    from ancora import Ancora, ScriptedProvider, __version__
 except ImportError:
-    sys.exit('error: ancora is not installed; run: python -m pip install "ancora-rag>=0.1.1"')
+    sys.exit(f"error: ancora is not installed; {INSTALL}")
+if __version__ in ("0.1.0", "0.1.1"):  # they let through wrong figures that this must flag
+    sys.exit(f"error: ancora-rag {__version__} is too old for this check; {INSTALL}")
 
 
 def load_rows(path: str) -> list[tuple[str, str]]:

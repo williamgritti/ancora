@@ -27,7 +27,7 @@ not been tested.
 ## Setup
 
 ```bash
-python -m pip install "ancora-rag>=0.1.1"   # use the project's virtual environment
+python -m pip install "ancora-rag>=0.1.2"   # use the project's virtual environment
 ```
 
 The knowledge base must be a directory of UTF-8 `.md`, `.markdown`, `.txt`, `.text` or
@@ -49,14 +49,9 @@ python scripts/check_answers.py --kb ./knowledge-base answers.jsonl --out result
 ```
 
 Each answer is reported as `pass`, `flag` or `unchecked`. `unchecked` means that it held no
-verifiable claim (a greeting, a question), so do not count it as verified. In ancora-rag
-0.1.1 a greeting or closing question also hides any fact in its sentence ("Olá, o prazo é de
-3 dias"), so on that version read every `unchecked` answer by hand, and check sentences that
-open with a greeting, thanks or "vou verificar", or that end in a question, even in answers
-marked `pass`. On 0.1.1, also read by hand any `pass` answer with an emoji between two
-statements, because they are scored as one and a true statement can hide a false one, and
-any with a sentence that gives a figure without saying what it is about ("São 3 dias
-úteis."), because any page with that figure vouches for it.
+verifiable claim (a greeting, a question), so do not count it as verified. The script stops
+if `ancora-rag` is older than 0.1.2, because those versions let through a wrong figure after
+a greeting, beside an emoji or in a sentence of its own ("São 3 dias úteis.").
 Exit codes: `0` nothing flagged, `3` something flagged, `1` bad input.
 
 Transcripts often hold personal data. Keep the input and results out of version control, and
