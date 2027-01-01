@@ -10,6 +10,21 @@
 - A line with only a figure ("3") is checked. It used to pass as the number of an item.
 
 ### Fixed
+- **The number of a clause, step or page backed a wrong figure.** If the documents say "3. A
+  entrega leva 5 dias úteis", the reply "A entrega leva 3 dias úteis" passed, because there
+  is a 3 in the passage. The numbers that count the parts of a document are no longer facts:
+  "3.", "3)", "3 -", "3️⃣", "## 3.", "3.1" followed by "3.2", "Art. 3º", "Cláusula 3",
+  "Passo 3:", "Página 3 de 10". A reply may still
+  - cite a part that the passage has: "conforme a cláusula 3", "tecle 3", or "o lanche 3" if
+    the line above the list is "Lanches da casa";
+  - say how many there are, if the passage has the last one: "são 8 etapas".
+
+  The keys of a menu after "tecle:", dates such as "12/05" and "12 DE MAIO", phone numbers,
+  footnotes such as "[3]" and the cells of a Markdown table are facts as before. So is any
+  other number that is not written like that of a part. This only makes the check stricter:
+  it delivers no reply that was blocked before. Expect a handoff when a right reply gives a
+  number that the documents only have as the number of a part ("temos 4 lojas", for 3 in one
+  city and 1 in another).
 - **The numbers of a list were checked as facts.** A correct reply was blocked when it
   numbered its items in most of the ways that models do: "1. **Entrega:** ...", "1) ...",
   "**1.** ...", "1️⃣ ...", "1 - ...", "Passo 1: ...". A number that opens an item and

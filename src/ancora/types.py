@@ -25,7 +25,7 @@ class Verdict(str, Enum):
     """Retrieval returned nothing usable for the question."""
 
     UNSAFE_NUMERIC = "unsafe_numeric"
-    """A number appears in the answer that appears in no cited chunk."""
+    """A number appears in the answer that no cited chunk gives as a fact."""
 
     OFF_TOPIC = "off_topic"
     """Every claim is grounded, but the answer does not address the question."""

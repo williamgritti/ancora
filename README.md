@@ -110,7 +110,8 @@ question
           ├─ set aside greetings, small talk and questions, but not the facts beside them
           ├─ read a bare figure ("It takes 3 days") with the statement or question it is about
           ├─ score each claim: IDF-weighted token coverage vs. each chunk
-          ├─ NUMERIC GUARD: every figure must appear in a *relevant* chunk
+          ├─ NUMERIC GUARD: every figure must appear in a *relevant* chunk, as a fact and
+          │  not as the number of a clause, step or page
           ├─ RELEVANCE GATE: does the answer address the question at all?
           │
           └─▶ ANSWER · ESCALATE · REFUSE
@@ -311,11 +312,19 @@ logs keeping the trailing digits, because masking the last characters of
   if no page is about them, so does any page. One more word ("São 15 dias de antecedência")
   makes it a claim of its own, which any retrieved passage that says so vouches for. A
   sentence whose only content is one word that is not a figure ("É grátis.") is not checked.
-- **Not a reader of tables.** A number that opens an item and counts 1, 2, 3... is taken for
-  the number of a list and not checked. Where your documents number everything in the list, as
-  a phone menu does, a wrong number is blocked, except in "1. Vendas" and "**1. Vendas**" or
-  if the documents spell it as a word. The same rule can block a right reply that numbers
-  things 1, 2, 3 when the documents give them room or floor numbers.
+- **Not a reader of layouts.** In your documents, the number of a section, item, clause, step
+  or page does not back a figure such as "3 days" if it is written in a usual way: "3. Delivery",
+  "3 - Delivery", "Art. 3º", "Step 3:", "Page 3". In other ways it still does: "3-Delivery", a
+  table of contents, or "3 Delivery" and "Policy 3:" if the passage does not number a 2 or a 4
+  the same way. So does any other number in the passage, whatever it stands for: a date, a phone
+  number, a footnote "[3]", a cell of a table. A reply may cite any part that the passage has,
+  even the wrong one. If it calls an item by a name that the list does not use ("combo 2" for
+  the second of "Today's specials"), it is handed off.
+- **Not a judge of list numbers.** In a reply, a number that opens an item and counts 1, 2, 3...
+  is taken for the number of a list and not checked. Where your documents number everything in
+  the list, as a phone menu does, a wrong number is blocked, except in "1. Vendas" and
+  "**1. Vendas**" or if the documents spell it as a word. The same rule can block a right reply
+  that numbers things 1, 2, 3 when the documents give them room or floor numbers.
 - **Not a parser of small talk.** Greetings and closings are recognised from a fixed list in
   Portuguese and English. Small talk outside it is checked like a fact and may cause a
   needless handoff. So may a customer name in lowercase ("Oi, maria silva!") and the part of a

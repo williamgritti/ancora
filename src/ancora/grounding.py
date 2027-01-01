@@ -17,10 +17,12 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from dataclasses import replace
 from typing import NamedTuple, Sequence
 
 from .courtesy import bare_yes, claim_text, opens_politely
 from .numbering import bullet_lists
+from .outline import numbers_to_check, read_source
 from .textutil import (
     condition_words,
     extract_numbers,
@@ -247,11 +249,14 @@ class GroundingChecker:
         return about if any(word in idf for word in subject_words(about)) else ""
 
     @staticmethod
-    def _pages(evidence: Sequence[Chunk]) -> list[list[_Line]]:
-        """The documents of the evidence, sentence by sentence."""
+    def _pages(evidence: Sequence[Chunk], *, parts: bool = True) -> list[list[_Line]]:
+        """The documents of the evidence, sentence by sentence.
+
+        With ``parts=False``, without the numbers that only count their parts.
+        """
         pages: dict[str, list[_Line]] = {}
         for chunk in sorted(evidence, key=lambda chunk: chunk.start):
-            for text in split_sentences(chunk.text):
+            for text in split_sentences(chunk.text if parts else read_source(chunk.text).text):
                 line = _Line(chunk.id, tokenize(text), set(extract_numbers(text)), measures(text))
                 pages.setdefault(chunk.doc_id, []).append(line)
         return list(pages.values())
@@ -286,6 +291,28 @@ class GroundingChecker:
             reason=f'no relevant source gives such a figure (read with "{subjects[0]}")',
             context=subjects[0],
         )
+
+    def _check_bare(
+        self,
+        figure: str,
+        beside: str,
+        subjects: Sequence[str],
+        questions: Sequence[str],
+        pages: Sequence[list[_Line]],
+        idf: dict[str, float],
+        *,
+        alone: bool,
+    ) -> ClaimCheck | None:
+        """Verify a figure without a subject. None leaves it to ``check_claim``."""
+        check = None
+        if beside:
+            # "A consulta dura 50 minutos. Custa R$ 200.", but not "O Pix tem
+            # 5% de desconto. São 5 dias úteis."
+            check = self._check_about(figure, beside, pages, idf, beside=True)
+        check = check or self._check_figure(figure, subjects, questions, pages, idf)
+        if not check and alone:  # "$99.": too short for check_claim
+            check = self._check_alone(figure, pages)
+        return check
 
     @staticmethod
     def _check_alone(figure: str, pages: Sequence[list[_Line]]) -> ClaimCheck | None:
@@ -419,6 +446,7 @@ class GroundingChecker:
         # relaxed lexical bar count, plus the single best chunk, which keeps
         # a fact split across neighbouring chunks of one document verifiable.
         unsupported_numbers: tuple[str, ...] = ()
+        reason = "numbers not present in any relevant source: "
         if self.require_numeric_support:
             claimed = extract_numbers(claim)
             if claimed:
@@ -436,10 +464,21 @@ class GroundingChecker:
                 if topic in in_scope:
                     bar = next(s for s, c in scored if c == topic)
                     in_scope = [c for s, c in scored if c == topic or s > bar]
-                available: set[str] = set()
-                for chunk in in_scope:
-                    available.update(extract_numbers(chunk.text))
-                unsupported_numbers = _missing(claimed, available)
+                facts = set().union(*(read_source(chunk.text).facts for chunk in in_scope))
+                unsupported_numbers = _missing(claimed, facts)
+                parts = set().union(*(read_source(chunk.text).parts for chunk in in_scope))
+                if not parts.isdisjoint(unsupported_numbers):
+                    # "O lanche 12": "Lanches da casa" may be in another chunk.
+                    docs = {chunk.doc_id for chunk in in_scope}
+                    sources = [read_source(c.text) for c in evidence if c.doc_id in docs]
+                    quantities = numbers_to_check(claim, sources)
+                    unsupported_numbers = tuple(
+                        number
+                        for number in unsupported_numbers
+                        if number in quantities or number not in parts
+                    )
+                if unsupported_numbers and parts.issuperset(unsupported_numbers):
+                    reason = "numbers that count the parts of a source and are not facts in it: "
 
         if unsupported_numbers:
             return ClaimCheck(
@@ -448,10 +487,7 @@ class GroundingChecker:
                 support_score=best_score,
                 supporting_chunk_ids=tuple(supporting),
                 unsupported_numbers=unsupported_numbers,
-                reason=(
-                    "numbers not present in any relevant source: "
-                    + ", ".join(unsupported_numbers)
-                ),
+                reason=reason + ", ".join(unsupported_numbers),
             )
 
         supported = bool(supporting)
@@ -511,21 +547,26 @@ class GroundingChecker:
         questions = _asked(question)
         subjects: list[str] = []  # nearest first
         beside = ""  # the statement just before, if it has a figure of its own
-        pages = self._pages(evidence)
+        sources = [read_source(chunk.text) for chunk in evidence]
+        pages, facts = self._pages(evidence), self._pages(evidence, parts=False)
         for n, (statement, topic) in enumerate(said, 1):
             text = claim_text(statement)
             claim = _claim_to_check(statement, self.min_content_tokens)
             listed = _LIST_NUMBER_RE.fullmatch(text) and n < len(said)
+            check = None
             if self.require_numeric_support and _figure_alone(text) and not listed:
-                check = None
-                if beside and measures(text):
-                    # "A consulta dura 50 minutos. Custa R$ 200.", but not "O Pix tem
-                    # 5% de desconto. São 5 dias úteis."
-                    check = self._check_about(text, beside, pages, idf, beside=True)
-                check = check or self._check_figure(text, subjects, questions, pages, idf)
-                if not check and not claim:  # "$99.": too short for check_claim
-                    check = self._check_alone(text, pages)
-                if check:
+                about = beside if measures(text) else "", subjects, questions
+                check = raw = self._check_bare(text, *about, pages, idf, alone=not claim)
+                # The number of a part may pass only in "É o item 3." or "São 3 etapas."
+                if (not raw or raw.supported) and numbers_to_check(text, sources):
+                    strict = self._check_bare(text, *about, facts, idf, alone=not claim)
+                    if raw and not strict and not claim:
+                        strict = self._check_alone(text, [])
+                    if not (strict and strict.supported):
+                        # The context counts for relevance, so it has to be the one found above.
+                        context = raw.context if raw else ""
+                        check = strict and replace(strict, context=context)
+                if check and (raw or not claim):
                     checks.append(check)
                     continue
             else:
@@ -538,7 +579,8 @@ class GroundingChecker:
             if claim:
                 # Passed only when needed, for subclasses that override check_claim.
                 extra = {"topic": topic} if topic else {}
-                checks.append(self.check_claim(claim, evidence, idf, **extra))
+                result = self.check_claim(claim, evidence, idf, **extra)
+                checks.append(check if check and result.supported else result)
         if checks:
             return tuple(checks)
         yes = bare_yes(answer)

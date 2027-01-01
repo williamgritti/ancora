@@ -57,7 +57,7 @@ _ABBREVIATIONS = {
 
 # Numbers with optional thousands separators, decimals, percent or currency.
 # Matches: 1.500,00  1,500.00  R$ 250  30%  5  0.75  12h
-_NUMBER_RE = re.compile(
+NUMBER_RE = re.compile(
     r"""
     (?<![\w])                       # not mid-word
     (?:R\$\s*|US\$\s*|\$\s*|€\s*)?  # optional currency prefix
@@ -400,7 +400,7 @@ def extract_numbers(text: str) -> list[str]:
     treated as the same claim.
     """
     found: list[str] = []
-    for match in _NUMBER_RE.finditer(text or ""):
+    for match in NUMBER_RE.finditer(text or ""):
         canonical = canonical_number(match.group(1))
         if canonical is None:
             continue
