@@ -17,7 +17,7 @@ from typing import Iterable, Iterator, NamedTuple
 
 from .textutil import EMOJI, measures, normalize, stem, tokenize
 
-__all__ = ["bullet_lists"]
+__all__ = ["Marker", "bullet_lists", "list_markers", "series"]
 
 _SPACE = r"[^\S\r\n]"  # models also write no-break spaces: "Passo\u202f1:"
 _DASH = r"\u2010-\u2015\u2212-"
@@ -67,11 +67,12 @@ _CUT_OFF_RE = re.compile(r"[*_]*\d{1,2}\.\s+[A-ZÀ-ÖØ-Þ0-9]")
 _LOOK_BACK = 200
 
 
-class _Marker(NamedTuple):
+class Marker(NamedTuple):
     """Something that looks like the number of an item."""
 
     start: int
     end: int
+    line: bool  # whether it opens a line
     style: str
     number: int
     first: bool  # whether it may open a list
@@ -89,20 +90,7 @@ def bullet_lists(text: str, sources: Iterable[str] = ()) -> str:
     ("- 3: Cancelamento"), so that the numeric guard sees them. ``sources`` are the
     texts that the reply is checked against.
     """
-    lists: list[list[_Marker]] = []
-    last: dict[tuple[str, int], list[list[_Marker]]] = {}  # the open lists, by last item
-    for marker in _markers(text):
-        previous = last.get((marker.style, marker.number - 1))
-        if previous and marker.later:
-            items = previous.pop()
-            items.append(marker)
-        elif marker.number == 1 and marker.first:
-            items = [marker]
-            lists.append(items)
-        else:
-            continue
-        last.setdefault((marker.style, marker.number), []).append(items)
-    lists = [items for items in lists if len(items) > 1]
+    lists = [items for items in series(list_markers(text)) if len(items) > 1]
     if not lists:
         return text
 
@@ -110,7 +98,7 @@ def bullet_lists(text: str, sources: Iterable[str] = ()) -> str:
     ends = [marker.start for marker in markers[1:]] + [len(text)]
     contents = {marker: text[marker.end : end] for marker, end in zip(markers, ends)}
     beside = _numbers_beside_words(sources)
-    facts: set[_Marker] = set()
+    facts: set[Marker] = set()
     for items in lists:
         given = [_numbers_given(contents[marker], beside) for marker in items]
         for marker, numbers in zip(items, given):
@@ -128,7 +116,29 @@ def bullet_lists(text: str, sources: Iterable[str] = ()) -> str:
     return "".join(pieces)
 
 
-def _markers(text: str) -> Iterator[_Marker]:
+def series(markers: Iterable[Marker], *, from_one: bool = True) -> list[list[Marker]]:
+    """Put together the markers that count one by one in the same style.
+
+    With ``from_one=False``, a list may start at any number, as in a part of a text.
+    """
+    lists: list[list[Marker]] = []
+    last: dict[tuple[str, int], list[list[Marker]]] = {}  # the open lists, by last item
+    for marker in markers:
+        previous = last.get((marker.style, marker.number - 1))
+        if previous and marker.later:
+            items = previous.pop()
+            items.append(marker)
+        elif marker.first and (marker.number == 1 or not from_one):
+            items = [marker]
+            lists.append(items)
+        else:
+            continue
+        last.setdefault((marker.style, marker.number), []).append(items)
+    return lists
+
+
+def list_markers(text: str) -> Iterator[Marker]:
+    """Find what looks like the number of an item, in the order of the text."""
     line_before = ""
     for line in _LINE_RE.finditer(text):
         start, end = line.span()
@@ -139,7 +149,7 @@ def _markers(text: str) -> Iterator[_Marker]:
             bullet = "" if match["before"].strip() else "- "
             if not _may_be_figure(match):
                 typed = bool(_TYPED_RE.search(line_before))
-                yield _marker(match, match["before"], True, True, typed, bullet)
+                yield _marker(match, match["before"], True, True, True, typed, bullet)
             position = match.end()
         for match in _OPENS_ITEM_RE.finditer(text, position, end):
             if match["dash"] or _may_be_figure(match):
@@ -154,19 +164,26 @@ def _markers(text: str) -> Iterator[_Marker]:
             typed = bool(_TYPED_RE.search(before))
             # The first item may complete what comes before it: "Temos 1) Pix".
             bullet = "\n- " if opens or _number(match) > 1 else ""
-            yield _marker(match, before, first, later, typed, bullet)
+            yield _marker(match, before, False, first, later, typed, bullet)
         if line.group().strip():
             line_before = line.group()[-_LOOK_BACK:]
 
 
 def _marker(
-    match: re.Match[str], before: str, first: bool, later: bool, typed: bool, bullet: str
-) -> _Marker:
+    match: re.Match[str],
+    before: str,
+    line: bool,
+    first: bool,
+    later: bool,
+    typed: bool,
+    bullet: str,
+) -> Marker:
     marker, bold = match["marker"], match["bold"] or ""
     closed = any(ch in "*_" for ch in marker[len(bold) :])
-    return _Marker(
+    return Marker(
         start=match.start("marker"),
         end=match.end("marker"),
+        line=line,
         style=next(name for name in ("keycap", "step", "paren", "dot", "dash") if match[name]),
         number=_number(match),
         first=first,
