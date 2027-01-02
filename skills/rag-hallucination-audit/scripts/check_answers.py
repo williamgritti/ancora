@@ -12,13 +12,14 @@ import json
 import sys
 from pathlib import Path
 
-INSTALL = 'run: python -m pip install --upgrade "ancora-rag>=0.1.3"'
+INSTALL = 'run: python -m pip install --upgrade "ancora-rag>=0.1.4"'
 
 try:
     from ancora import Ancora, ScriptedProvider, __version__
 except ImportError:
     sys.exit(f"error: ancora is not installed; {INSTALL}")
-if __version__ in ("0.1.0", "0.1.1", "0.1.2"):  # they let through wrong figures that this must flag
+# They let through wrong figures that this must flag
+if __version__ in ("0.1.0", "0.1.1", "0.1.2", "0.1.3"):
     sys.exit(f"error: ancora-rag {__version__} is too old for this check; {INSTALL}")
 
 

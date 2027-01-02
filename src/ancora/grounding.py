@@ -103,37 +103,35 @@ def _figure_alone(text: str) -> bool:
     return bool(extract_numbers(text)) and not subject_words(text) and not text.endswith(":")
 
 
-def _reject(misplaced: Misplaced, checks: list[ClaimCheck]) -> None:
-    """Fail the check of the claim with a figure that belongs to something else."""
-    claim, expected = misplaced.claim, misplaced.expected
-    numbers = tuple(dict.fromkeys(extract_numbers(claim.written)))
-    words = set(tokenize(claim.text))
-    reason = (
-        f'the source gives {claim.written} for something else ("{_shorten(misplaced.source.text)}");'
-        f' for this it gives {expected.written} ("{_shorten(expected.text)}")'
-    )
-
-    def fit(n: int) -> tuple[int, int]:
-        found = set(numbers).intersection(extract_numbers(checks[n].claim))
-        return len(found), len(words.intersection(tokenize(checks[n].claim)))
-
-    n = max(range(len(checks)), key=fit)
-    # "Did you know that it takes 12 days?" is no claim that was checked, unlike what
-    # comes before the "ok?" of "It takes 12 days, ok?".
-    if not fit(n)[0] or claim.text.endswith("?") and checks[n].claim not in claim.text:
-        checks.append(
-            ClaimCheck(
-                claim=claim.text,
-                supported=False,
-                support_score=0.0,
-                unsupported_numbers=numbers,
-                reason=reason,
+def _reject(found: Sequence[Misplaced], checks: list[ClaimCheck]) -> None:
+    """Fail the checks of the claims with a figure that belongs to something else."""
+    read = [(set(extract_numbers(check.claim)), set(tokenize(check.claim))) for check in checks]
+    for claim, source, expected in found:
+        numbers = tuple(dict.fromkeys(extract_numbers(claim.written)))
+        words = set(tokenize(claim.text))
+        fits = [(len(mine.intersection(numbers)), len(words & said)) for mine, said in read]
+        n = fits.index(max(fits))
+        reason = (
+            f'the source gives {claim.written} for something else ("{_shorten(source.text)}");'
+            f' for this it gives {expected.written} ("{_shorten(expected.text)}")'
+        )
+        # "Did you know that it takes 12 days?" is no claim that was checked, unlike what
+        # comes before the "ok?" of "It takes 12 days, ok?".
+        if not fits[n][0] or claim.text.endswith("?") and checks[n].claim not in claim.text:
+            read.append((set(numbers), words))
+            checks.append(
+                ClaimCheck(
+                    claim=claim.text,
+                    supported=False,
+                    support_score=0.0,
+                    unsupported_numbers=numbers,
+                    reason=reason,
+                )
             )
-        )
-    elif checks[n].supported:
-        checks[n] = replace(
-            checks[n], supported=False, unsupported_numbers=numbers, reason=reason
-        )
+        elif checks[n].supported:
+            checks[n] = replace(
+                checks[n], supported=False, unsupported_numbers=numbers, reason=reason
+            )
 
 
 def _shorten(text: str, size: int = 120) -> str:
@@ -217,7 +215,8 @@ class GroundingChecker:
 
     ``match_figures`` also rejects a figure that the sources give for something
     else: the deadline of the North region as the standard one. It is part of the
-    check of figures, so it does nothing without ``require_numeric_support``.
+    check of figures, so it does nothing without ``require_numeric_support``. Only
+    :meth:`check_answer` does it, as it takes the whole reply.
     """
 
     match_figures = True
@@ -635,8 +634,7 @@ class GroundingChecker:
                 checks.append(check if check and result.supported else result)
         if checks:
             if self.require_numeric_support and self.match_figures:
-                for misplaced in misplaced_figures(answer, evidence, question):
-                    _reject(misplaced, checks)
+                _reject(misplaced_figures(answer, evidence, question), checks)
             return tuple(checks)
         yes = bare_yes(answer)
         if len(tokenize(yes)) < max(1, self.min_content_tokens):
