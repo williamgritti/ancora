@@ -140,8 +140,11 @@ without configuration. This is where naive implementations quietly break.
 North region: 12 business days.", both figures are in the passage, and only one of them is
 the standard deadline. So each figure is read with what it is said of: its clause, the title
 or the question above it, the sentence before, its row and column in a table. A reply is
-blocked when another line of the passage has a figure of the same kind and fits the words of
-the reply clearly better. The reason quotes both lines.
+blocked when another line of the retrieved passages, in the same document or another, has a
+figure of the same kind and fits the words of the reply clearly better. The reason quotes
+both lines. A reply may still name what it leaves out ("Standard delivery takes 5 days,
+except in the North region") and what the customer has ("on the monthly plan, the assessment
+costs $70").
 
 **Grounded is not the same as relevant.** A bot can reply with a sentence copied
 verbatim from your manual — perfectly traceable — that answers a question nobody asked.
@@ -203,6 +206,7 @@ hallucinations delivered: 1   correct answers blocked: 0
 
 hallucinations that got through:
   [fabricated] O atendimento funciona 24 horas por dia, todos os dias.
+           policy absent from the knowledge base
 ```
 
 That output is from the bundled example, and the leak is left in on purpose. The claim
@@ -319,26 +323,32 @@ logs keeping the trailing digits, because masking the last characters of
   `GroundingChecker().check_answer(reply, chunks, question=question)`, which returns the check
   of each claim. `Ancora(chunks=...)` is for your own way of splitting documents: it still
   searches those chunks with BM25.
-- **Not a semantic entailment model.** It catches invention, contradiction of stated facts and
-  many figures given for the wrong thing. It will not catch every claim that recombines the
-  source's own vocabulary and figures into something false — see the leaked probe above, which
-  is left in the example output deliberately. Nothing cheap does. Nor will it reliably catch a
-  false statement joined to a true one by a comma, a colon, a dash, brackets or "and": the two
-  are scored together. A figure without a subject ("It takes 3 days") is compared with the
-  sentence of the source that best fits the statement or question it goes with. If several fit
-  equally well, any of their figures passes. If none has such a figure, others on the page
-  count, and if no page is about them, so does any page. One more word ("São 15 dias de
-  antecedência") makes it a claim of its own, which any retrieved passage that says so vouches
-  for, unless another one fits the question better. A sentence whose only content is one word
-  that is not a figure ("É grátis.") is not checked.
+- **Not a semantic entailment model.** It catches invention, changed figures and many figures
+  given for the wrong thing. It does not read a "not": "We deliver on Sundays" passes if the
+  page says "We do not deliver on Sundays". Nor does it check the unit of a figure: "5 weeks"
+  passes for "5 days". It will not catch every claim that recombines the source's own vocabulary
+  and figures into something false — see the leaked probe above, which is left in the example
+  output deliberately. Nothing cheap does. Nor will it reliably catch a false statement joined
+  to a true one by a comma, a colon, a dash, brackets or "and": the two are scored together. A
+  figure without a subject ("It takes 3 days") is compared with the sentence of the source that
+  best fits the statement or question it goes with. If several fit equally well, any of their
+  figures passes. If none has such a figure, others on the page count, and if no page is about
+  them, so does any page. One more word ("São 15 dias de antecedência") makes it a claim of its
+  own, which any retrieved passage that says so vouches for, unless another one fits the
+  question better. A sentence whose only content is one word that is not a figure ("É grátis.")
+  is not checked.
 - **Not one that knows synonyms.** A figure is matched to its subject by the words alone. It
   takes another figure of the same kind in the retrieved passages, and words that tell the two
   apart. So a figure of something else can still pass if the page says "bicycle" and the reply
-  "bike", if the line with the right figure was not retrieved, or if nothing but the order of
-  the page tells which is which. So can most calendar dates, a figure written as a word ("two
-  days") and one of the same thing in another role, such as the deposit given as the price. In
-  the other direction, a right reply in words closer to another line of the page may be handed
-  off. `match_figures=False` turns this check off and keeps the numeric guard.
+  "bike", if the line with the right figure was not retrieved, if a list names the thing only
+  once (a line "Tickets for adults: $30" and then a line "Children: $15"), or if nothing but the
+  order of the page tells which is which. So can most calendar dates, a figure written as a word
+  ("two days") and one of the same thing in another role, such as the deposit given as the
+  price. So can a figure that the customer said first: "Yes, you can cancel 15 days before", if
+  the page says 30. In the other direction, a right reply in words closer to another line may be
+  handed off: "Bike rental costs $10", if the page has "Bicycle rental: $10" and "Bike helmet
+  rental: $3". So may a right reply when two documents disagree. `match_figures=False` turns
+  this check off and keeps the numeric guard.
 - **Not a reader of layouts.** In your documents, the number of a section, item, clause, step
   or page does not back a figure such as "3 days" if it is written in a usual way: "3. Delivery",
   "3 - Delivery", "Art. 3º", "Step 3:", "Page 3". In other ways it still does: "3-Delivery", a
@@ -350,14 +360,17 @@ logs keeping the trailing digits, because masking the last characters of
 - **Not a judge of list numbers.** In a reply, a number that opens an item and counts 1, 2, 3...
   is taken for the number of a list and not checked. Where your documents number everything in
   the list, as a phone menu does, a wrong number is blocked, except in "1. Vendas" and
-  "**1. Vendas**" or if the documents spell it as a word. The same rule can block a right reply
-  that numbers things 1, 2, 3 when the documents give them room or floor numbers.
+  "**1. Vendas**" or if the documents spell it as a word. Two numbers that change places pass.
+  The same rule can block a right reply that numbers things 1, 2, 3 when the documents give them
+  room or floor numbers.
 - **Not a parser of small talk.** Greetings and closings are recognised from a fixed list in
   Portuguese and English. Small talk outside it is checked like a fact and may cause a
-  needless handoff. So may a customer name in lowercase ("Oi, maria silva!") and the part of a
-  closing question before its last comma. Text inside a question, a condition that opens
-  one, and a claim run into a thank-you with no punctuation or figure are not checked.
-  A customer message that shares no word with your documents, such as "Oi", is handed off
+  needless handoff. So may a customer name in lowercase ("Oi, maria silva!") and the part of
+  a closing question before its last comma. Text inside a question, a condition that opens
+  one, and a claim run into a thank-you with no punctuation or figure are not checked. The
+  one exception: beside other statements, a question may be blocked if the page gives its
+  figure for something else ("Did you know that standard delivery takes 12 days?"). A
+  customer message that shares no word with your documents, such as "Oi", is handed off
   whatever the reply is, so answer greetings before you call `ask()`.
 - **Not a jailbreak or prompt-injection defence.** Different problem, different layer.
 

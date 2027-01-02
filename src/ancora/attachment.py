@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import re
 from functools import lru_cache
-from typing import Iterator, Mapping, NamedTuple, Sequence
+from typing import Collection, Iterator, Mapping, NamedTuple, Sequence
 
 from .textutil import (
     EMOJI,
@@ -112,7 +112,7 @@ _PLAIN = frozenset(
     posso puedo puede puedes devo deve debo debe quero queria quiero vou voy ir
     could must need want going
     cobramos cobra cobram charge charges charged
-    am pm each every one prices much many how long what which if me my does did
+    am pm each every one yes sim si ok prices much many how long what which if me my does did
     there then here please some any been being
     y en hay tambien muy su sus si cuanto cuanta cuantos cuantas
     hasta desde ya tiene tienen cuesta cuestan
@@ -120,11 +120,12 @@ _PLAIN = frozenset(
     quante quello quella questo questa costa costano fino entro dal dalla dall dai dagli
     alla alle allo agli ai all dell nei negli nell sull ne mi ti vi ogni lavorativi lavorativo
     """.split()
-) | frozenset(_UNITS)
+) | frozenset(_UNITS.keys() - {"giga", "gigas", "mega", "megas"})
 # Generic elsewhere, but they tell one line of a price list from another.
 _NAMES = frozenset("total media medio casa acima abaixo over under menos more".split())
 _AVERAGE_RE = re.compile(
-    r"\b(?:(?:em|en|in) media|(?:tempo|prazo|tiempo|tempi) medio|on average|at (?:least|most))\b"
+    r"\b(?:(?:em|en|in) media|(?:tempo|prazo|tiempo|tempi) medio|on average|at (?:least|most)"
+    r"|(?:never|no|not)(?: \w+)? (?:more|less) than|(?:nunca|nao|no|non)(?: \w+)? menos)\b"
 )
 # One thing under several words, in any of the languages.
 _SAME = {
@@ -140,10 +141,46 @@ _SAME = {
     }.items()
     for word in words.split()
 }
+# The days and the months, and how they are shortened: "Mon-Fri" has the Tuesday too.
+_CYCLES = tuple(
+    tuple(tuple(names.split("/")) for names in cycle.split())
+    for cycle in (
+        "monday/mon tuesday/tue/tues wednesday/wed/weds thursday/thu/thur/thurs friday/fri"
+        " saturday/sat sunday/sun",
+        "segunda/seg terca/ter quarta/qua quinta/qui sexta/sex sabado/sab domingo/dom",
+        "lunes/lun martes/mar miercoles/mie/mier jueves/jue viernes/vie sabado/sab domingo/dom",
+        "lunedi/lun martedi/mar mercoledi/mer giovedi/gio venerdi/ven sabato/sab domenica/dom",
+        "january/jan february/feb march/mar april/apr may june/jun july/jul august/aug"
+        " september/sep/sept october/oct november/nov december/dec",
+        "janeiro/jan fevereiro/fev marco/mar abril/abr maio/mai junho/jun julho/jul agosto/ago"
+        " setembro/set outubro/out novembro/nov dezembro/dez",
+        "enero/ene febrero/feb marzo/mar abril/abr mayo/may junio/jun julio/jul agosto/ago"
+        " septiembre/sep/sept octubre/oct noviembre/nov diciembre/dic",
+        "gennaio/gen febbraio/feb marzo/mar aprile/apr maggio/mag giugno/giu luglio/lug"
+        " agosto/ago settembre/set ottobre/ott novembre/nov dicembre/dic",
+    )
+)
+_IN_FULL = {  # not "mar", which is the sea too
+    short: names[0]
+    for cycle in reversed(_CYCLES[:4])
+    for names in cycle
+    for short in names[1:]
+    if short != "mar"
+} | {"lunedi": "lunes", "sabato": "sabado", "domenica": "domingo"}
+_DAY_OR_MONTH = "|".join(sorted({x for c in _CYCLES for y in c for x in y}, key=len, reverse=True))
+_SPAN_RE = re.compile(
+    rf"\b({_DAY_OR_MONTH})(?:s|-feiras?)?\.?\s*(?:[-–—]|\b(?:a|to|through|thru|till?|until|al|ao|ate"
+    rf"|as|hasta|fino a)\b)\s*({_DAY_OR_MONTH})(?:s|-feiras?)?\b"
+)
+_ALL_WEEK_RE = re.compile(
+    r"\b(?:(daily|every ?day|7 days a week)|(todos os dias|diariamente|7 dias por semana)"
+    r"|(todos los dias|7 dias a la semana)|(tutti i giorni|ogni giorno|7 giorni su 7))\b"
+)
 _OTHER = "<other>"  # "the other regions" says which only by the lines around it
 _LETTER_RE = re.compile(  # not the "A" of "A taxa"
     r"(?<![\w'’&.-])(?:[B-DF-HJ-NP-Z]|(?<=[a-zà-ÿ] )[AEO]|AM|PM)(?![\w'’&.$-])"
 )
+_SHORT_WEEK_RE = re.compile(r"\bL\s?(?:[-–]|a)\s?V\b")
 # One word in "check-in" and "check in", and in "e-bike".
 _JOINED_RE = re.compile(
     r"\b(check|drop|pick|sign|log)[- ](in|out|off|up)\b|\b([a-z])-(?=[a-z]{3})"
@@ -161,7 +198,7 @@ _FIGURE_RE = re.compile(
     re.IGNORECASE,
 )
 _CLOCK_RE = re.compile(
-    r"(?P<hour>\d{1,2})(?:(?::|h)(?P<minute>\d\d)(?:\s?h\b)?(?!\d)|(?P<h>\s?h\b))?"
+    r"(?P<hour>\d{1,2})(?:(?::|h|\.(?=\d\d\s?[ap]\.?\s?m\b))(?P<minute>\d\d)(?:\s?h\b)?(?!\d)|(?P<h>\s?h\b))?"
     r"(?P<half>\s?[ap]\.?\s?m\b\.?)?",
     re.IGNORECASE,
 )
@@ -178,6 +215,16 @@ _LASTING_RE = re.compile(  # "leva 2h40" is not a time of the day
 )
 # "às 8 horas" is a time of the day, "8 horas" is not.
 _AT_RE = re.compile(r"\b(?:as|das|las|alle|dalle|at|from|until|till)\s+$")
+# "aberto até 18h", "abre 9h", but not "em até 24h" nor "até 12h antes"
+_OPEN_RE = re.compile(
+    r"(?<!em )(?<!en )(?<!de )(?<!in )\b(?:ate|hasta|a partir d[eao]s?|desde|abr\w+|fech\w+"
+    r"|cierr\w+|encerr\w+)\s+$"
+)
+# After a colon, "até 12h" is a deadline ("Boleto: até 12h"), but for "Sábado: até 12h".
+_COLON_RE = re.compile(r": (?:ate|hasta|fino alle) +$")
+_HOURS_RE = re.compile(rf"\b(?:{_DAY_OR_MONTH}|horario|atend\w+|aten[dc]\w+|abert[oa]|abiert[oa])")
+_BEFORE_RE = re.compile(r"\s*(?:antes|depois|ap[oó]s|despu[eé]s|d[eo]\b|por\b|/)", re.IGNORECASE)
+_ALWAYS_RE = re.compile(r"(?<![\d/])24\s?[/x]\s?7(?![\d/])")
 _UNIT_RE = re.compile(  # "one (1) hour", "10 (dez) dias"
     r"(?:\)|\s*\([^()\d]{2,25}\))?[ \t-]*(?:(?:business|working)\s+)?([^\W\d_]+[23]?|°)",
     re.IGNORECASE,
@@ -212,7 +259,10 @@ _COMMA_RE = re.compile(r",(?!\s*(?:que|which|that|che)\b)|[–—]", re.IGNORECA
 _ASIDE_RE = re.compile(r"\([^()]*\)")
 # "$300 for Economy and Compact cars, $500 for SUVs"
 _FIRST_WORD_RE = re.compile(r"\W*(for|para)\b")
-_LAST_COMMA_RE = re.compile(r",\s*(?:(?:e|and|y|ed)\s+)?(?:de\s+)?$")
+_AFTER_RE = re.compile(r"(?!\W*(?:e|and|y|ed|ou|or|o)\b)\s?[^,;.:()\d]{3,60}", re.IGNORECASE)
+_LAST_COMMA_RE = re.compile(
+    r",\s*(?:(?:e|and|y|ed)\s+)?(?:(?:de|from|das|dalle|at|às|de las|a las)\s+)?$"
+)
 # Nothing that names a figure: what stands between "e" and "R$ 30" in "e custa R$ 30".
 # Each word once, or the time to match grows exponentially.
 _LINKS = """
@@ -239,9 +289,118 @@ _DENIED_RE = re.compile(
     r"|\b(?:instead of|rather than|(?:em vez|ao inves) d[aeo]s?|en (?:vez|lugar) de|al posto d\w+"
     r"|invece d\w+|anziche)(?:\s+(?:the|o|os|as|el|los|i|gli))?$"
 )
+# What a reply names only to leave it out, or to compare: up to the end of the sentence if no
+# other figure follows, or else up to the next comma.
+_BUT_FOR = """
+    except excepting exceto excepto salvo tranne eccetto excluding excluindo excluyendo exclusive
+    excluído excluídos excluido excluidos escluso esclusa esclusi escluse outside fuori unless
+    unlike without sem sin senza not cannot não nao non than compared besides
+""".split()
+_BUT_FOR_RE = re.compile(
+    rf"(?:\b(?:{'|'.join(_BUT_FOR)}|fora d[aeo]s?|fuera de|(?:apart|aside) from|other than"
+    r"|além d[aeo]s?|además de|oltre a\w*|do que|(?:com|con|à|a|ad) (?:exceção|excepción|eccezione)"
+    r"|menos (?:para|a|o|as|os|em|n[ao]s?|el|la|los|las|en)|ao contrário|a diferen[cz]\w+"
+    r"|diferente\w*|compara\w+|(?:longer|shorter|higher|lower|more|less|cheaper|maior|menor|mais"
+    r"|menos|más|mayor|più) (?:in|on|for|para|n[ao]s?|en|per|que|di|del\w*))\b|n['’]t\b"
+    r"|\b(?:but|mas|pero|ma|while|enquanto|mientras|mentre|(?<=, )(?:or|ou|o|oppure))\b"
+    r"(?=[^.;!?\n\d()]{0,300}(?:[).;!?\n]|$)))"
+    r"(?:[^.;!?\n\d()]{0,300}(?=[).;!?\n]|$)|[^,.:;!?\n\d()]*)",
+    re.IGNORECASE,
+)
+# "It is not true that it takes 12 days", "12 days is not", "12 dias úteis não valem para".
+_UNTRUE_RE = re.compile(
+    r"(?:\b(?:not|nao e|no es|non e)|n['’]t) (?:true|correct|verdade|certo|correto|cierto|verdad"
+    r"|correcto|vero|corretto) (?:that|que|che)\b"
+)
+_NOT_THAT_RE = re.compile(
+    r"(?:business |working )?\w* ?(?:uteis |habiles |laborables |lavorativi )?"
+    r"(?:(?:is|are|does|do)(?: not|n['’]t)|nao (?:e|sao|valem?|esta|estao)|no (?:es|son|valen?)"
+    r"|non (?:e|sono|valgono|vale))\b(?=\W*$|\s*[.,;:!?)]| (?:for|the|what|true|correct|right|our"
+    r"|possible|accepted|allowed|available|enough|possive\w+|aceit\w+|permitid\w+|disponive\w+"
+    r"|suficiente|posible\w*|aceptad\w+|disponible\w*|possibil\w+|accettat\w+|consentit\w+"
+    r"|para|o|a|no|na|certo|correto|verdade|el|la|cierto|correcto|per|il|lo|vero|corretto)\b)"
+)
+# "Yes, it takes 12 days": an answer, even when the customer had said 12. Not so "Yes, you
+# can cancel 60 days before".
+_MEASURED_RE = re.compile(
+    r"^\W*(?:(?:yes|sim|s[iíì])\W*)?$"
+    r"|\b(?:is|are|costs?|takes?|lasts?|has|have|get|é|são|custam?|levam?|duram?|demoram?|tem|têm"
+    r"|es|son|cuestan?|tardan?|dura|tiene|tienes|è|sono|costa|costano|durano|richiede|ha|hai"
+    r"|prazo|plazo|limite|límite|limit|garant[iíy]a|garanzia|warranty"
+    r"|pays?|pagam?|pagan?|pagano|arrives?|chegam?|llegan?|arriva|arrivano|sai|saem|levar|demorar"
+    r"|allows?|includes?|supports?|permite|inclui|comporta|incluye|include|consente"
+    r"|custar|tardar|costar|within|up to|until|from|by|até|hasta|dentro de|entro|fino a|em|en|in"
+    r")\s+"
+    r"(?:(?:de|of|di|up to|até|hasta|fino a|about|cerca de|only|só|solo|apenas|in|em|en)\s+)*$",
+    re.IGNORECASE,
+)
+# "$20 if you registered online and $35 if you did not": the "not" is not about the $20.
+_ELIDED_RE = re.compile(
+    r"(?:\b(?:not|cannot|não|si no|se no|non)|n['’]t)\s*(?=[.,;!?)]|$)"
+    r"|\bwithout (?:one|it|them)\b",
+    re.IGNORECASE,
+)
+# "€121 including VAT", "€100 plus VAT", "breakfast not included", and ", half an hour before the
+# museum" at the end of a sentence: things that may have a price or a time of their own.
+_EXTRA_RE = re.compile(
+    r"(?<!\s),?\s{0,9}\(?\b"
+    r"(?:(?<!not )(?<!no )(?<!não )(?<!non )(?:including|incl\.?|plus|incluindo|incluyendo|mais"
+    r"|más|più)\s+"
+    r"(?:(?:the|[oa]s?|el|la|il)\s+)?[^\W\d_]+(?:\s+(?:and|or|e|y|ou|o)\s+[^\W\d_]+)?"
+    r"(?=\s*(?:[.,;)\n]|$))"
+    r"|(?:with|com|con)\s+(?:o\s+|el\s+|l['’])?"
+    r"(?:vat|tax(?:es)?|iva|impostos?|taxas?|impuestos?|imposte)\b"
+    r"|[^\W\d_]+(?:\s+(?:and|or|e|y|ou|da|de|di|del)\s+[^\W\d_]+){0,2}\s+"
+    r"(?:(?:not|não|no|non)\s+)?"
+    r"(?:included|incluíd[oa]s?|incluid[oa]s?|inclus[oaie]s?|compres[oaie]|à parte|aparte)\b)\)?"
+    r"|,\s*[^.,;:!?\n\d()]{0,200}\b(?:before|after|(?:earlier|later) than|antes d[aeo]s?"
+    r"|depois d[aeo]s?|después de|prima d\w+|dopo)\s[^.,;:!?\n\d()]{0,200}(?=[.!?\n]|$)",
+    re.IGNORECASE,
+)
+_OVER_RE = re.compile(  # "After the trial period, it costs $49"
+    r"\b(?:depois|ap[oó]s|passad[oa]s|after|despu[eé]s|dopo)\b([^,.;:]{3,60})(?:,|[.;]?(?:\s|$))",
+    re.IGNORECASE,
+)
+_NEGATED_RE = re.compile(r"\b(?:not|não|no|non)\b", re.IGNORECASE)
+_EVERY_RE = re.compile(
+    r"\b(?:qualquer|any|all|cualquier|qualsiasi|qualunque|tod[oa]s (?:[oa]s|l[oa]s)"
+    r"|tutt[ie] (?:i|gli|le))\s+(?!dias?\b|d[ií]as\b|days?\b|giorni\b|time\b)([^\W\d_]+)",
+    re.IGNORECASE,
+)
+_FROM_RE = re.compile(r"\b(?:de|da|from)\s+$", re.IGNORECASE)
+_INTO_RE = re.compile(r"^[^,.;\d]*\s(?:para|a|to)\s+$", re.IGNORECASE)
+_CHANGE_RE = re.compile(  # "It brings the excess down from $3,000 to $800"
+    r"\b(?:reduz\w*|cai|caem|baix\w+|diminu\w*|sobe\w*|aument\w*|passa\w*|desce\w*|reduc\w+"
+    r"|drop\w*|falls?|go(?:es)?|bring\w*|cuts?|lower\w*|rais\w+|ris\w+|baja\w*|sube\w*|pasa\w*"
+    r"|riduc\w+|scend\w+|sale)\b",
+    re.IGNORECASE,
+)
+_AT_LEAST_RE = re.compile(
+    r"\b(?:at least|minimum|m[ií]nim[oai]s?|pelo menos|no menos|(?:al|por lo) menos|almeno)\b",
+    re.IGNORECASE,
+)
+_MAY_RE = re.compile(
+    r"\b(?:can|may|accept\w*|allow\w*|pode[ms]?|aceit\w+|permit\w+|puede[ns]?|acept\w+|puo[i]?|può"
+    r"|possono|accett\w+)\b",
+    re.IGNORECASE,
+)
+_SCALE_RE = re.compile(
+    r"\b(?:between|(?:more|less|fewer) than|over|under|entre|(?:mais|menos|más|acima|abaixo) de"
+    r"|tra|fra|(?:più|meno) di)\s+\d",
+    re.IGNORECASE,
+)
+_LEAST_RE = re.compile(
+    r"\b(?:cheapest|lowest|(?:starts?|starting|prices?|from) (?:at|from)"
+    r"|(?:a partir de|desde|a partire da)(?=\s+(?:R\$|US\$|[$€£]|\d))"
+    r"|(?:mais|más) (?:barat[oa]|econ[oô]mic[oa])|più economic[oa])\b",
+    re.IGNORECASE,
+)
 _DURING_RE = re.compile(r"\b(?:for|por|per|durante|during)$")
 
-_SPACES = dict.fromkeys(map(ord, "\xa0\u2007\u2009\u202f"), " ")
+_SPACES: dict[int, str | None] = dict.fromkeys(map(ord, "\xa0\u2007\u2009\u202f"), " ")
+_SPACES |= dict.fromkeys(  # characters of no width, which a copied page may have anywhere
+    [0xAD, *range(0x200B, 0x2010), *range(0x202A, 0x202F), *range(0x2060, 0x2065), 0xFEFF]
+)
 _SPELLED_RE = re.compile(  # "24 (vinte e quatro) meses"
     r"(?<=[\d%])\s*\((?:\b(?:um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze"
     r"|doze|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|mil"
@@ -254,24 +413,34 @@ _ARROW_RE = re.compile(r"(?<=\w) *(?:👉|➡|→|►|▶|=>|->)\ufe0f? *(?=[\d$
 _LEAD_RE = re.compile(r"[^:;!?|]{2,60}:\s")  # "Classic: ..."
 _HEADING_RE = re.compile(r"\s*(#{1,6})\s+(.*)")
 _BULLET_RE = re.compile(
-    r"\s*(?:\*\*)?(?:[-*•–](?!\d)|\d{1,2}[.)](?=[\s*])|\d{1,2}\s?[-–]\s(?!\d)|\d\ufe0f?\u20e3)"
+    r"\s*(?:\*\*)?(?:[-•–](?!\d)|\*(?=\s|[^*]*$)(?!\d)|\d{1,2}[.)](?=[\s*])|\d{1,2}\s?[-–]\s(?!\d)|\d\ufe0f?\u20e3)"
     r"(?:\*\*)?\s*"
 )
 _ITEM_RE = re.compile(rf"{_BULLET_RE.pattern}|[^:\d|]{{2,40}}:\s")
-_NAME_RE = re.compile(r"(\*\*|__)[^*_]{2,60}\1")
-_BOLD_LINE_RE = re.compile(r"(?:\*\*|__)[^*]+(?:\*\*|__)\s*:?")
+_NAME_RE = re.compile(r"(\*\*?|__)[^*_]{2,60}\1")
+_CUT_NAME_RE = re.compile(r"[^*_\n]{2,60}\*\*(?!\w)")
+_BOLD_LINE_RE = re.compile(r"(?:\*\*?|__)[^*]+(?:\*\*?|__)\s*:?")
 _PRICE_RE = re.compile(r"\s*(?:(?:R\$|US\$|[$€£])\s*[\d.,]+|[\d.,]+\s*[€£])(?:\s*/\s*\w+)?\s*")
 # Between the cells of a row that has no "|", and "3.1." instead of a first cell.
+_WORD_RE = re.compile(r"[^\W\d_]")
 _GAP_RE = re.compile(r"\t+| {2,}|\s*(?:\.{4,}|…{2,}|(?:\. ){4,})\s*")
 _OUTLINE_RE = re.compile(r"\W*[\d.]*\W*")
 _TABLE_RULE_RE = re.compile(r"[\s:|-]+")
 _SENTENCE_RE = re.compile(
     r"(?<=[.!?])[\s*_\"”)]{1,9}(?=[\"“*_(¿¡]{0,9}[A-ZÀ-ÖØ-Þ0-9¿¡])"
+    r"|(?<=[a-zà-ÿ]{3}[.!?])(?=[A-ZÀ-ÖØ-Þ][a-zà-ÿ]*\s)"  # "24 hours.On the Pro plan"
     rf"|(?:{EMOJI}[\ufe0f\u200d]*\s*)+"
 )
 _SHORT_FORM_RE = re.compile(
     r"\b(?:sra?|dra?|art|n|no|av|etc|ex|mrs?|st|vs|p|tel|(?<!\d)(?<!\d )min|max|aprox|approx"
     r"|obs)\.$",
+    re.IGNORECASE,
+)
+# "9 a.m. to 5 p.m. Monday to Friday"
+_HALF_RE = re.compile(r"\b[ap]\.\s?m\.$", re.IGNORECASE)
+_DAY_OR_ZONE_RE = re.compile(
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun|week)(?:days?|ends?)\b|daily\b"
+    r"|(?:eastern|central|mountain|pacific|local)\b|[ECMP][SD]?T\b|GMT\b|UTC\b|BST\b",
     re.IGNORECASE,
 )
 _ENDS_RE = re.compile(r"[.!?][*_\"”)\s]*$")
@@ -320,9 +489,10 @@ class Entry(NamedTuple):
     titled: bool  # in a title, as in "Fibra 500 Mega"
     named: bool  # part of a name, as in "Sala 2"
     denied: bool  # what it is not
+    doc: str = ""
 
     def sure(self, word: str) -> float:
-        return self.words.get(word, 0.0)
+        return self.words.get(word) or self.words.get("~" + word, 0.0)
 
 
 class Misplaced(NamedTuple):
@@ -337,36 +507,131 @@ def misplaced_figures(
     answer: str, evidence: Sequence[Chunk], question: str = ""
 ) -> list[Misplaced]:
     """The figures of a reply that the evidence gives for something else."""
-    claims = read_entries(answer)[:_CLAIMS]
-    lines = [entry for page in _pages(evidence) for entry in _read_page(page)]
+    lines = [entry for doc, page in _pages(evidence) for entry in _read_page(doc, page)]
     question = question[-_LONGEST:].translate(_SPACES)
-    asked = _names(question) | _rates(question)
+    theirs = [(figure.value, figure.kind) for figure in _figures(question)]
+    wrong = _accuse(_claims(answer), lines, _asked(question), theirs)
+    if not wrong:
+        return wrong
+    extras = [found[0] for text in (question, answer) for found in _EXTRA_RE.finditer(text)]
+    extra = _names(" . ".join(said for said in extras if not _NEGATED_RE.search(said)))
+    left = [_BUT_FOR_RE.sub(" ", _EXTRA_RE.sub(" ", text)) for text in (question, answer)]
+    if left != [question, answer]:
+        # "5 days, except in the North region" is not about the North region, unless the page
+        # has such words too: "Drinks package without alcohol: $20".
+        question, answer = left
+        rest = _accuse(_claims(answer), lines, _asked(question), theirs)
+        still = {(misplaced.claim.kind, misplaced.claim.values) for misplaced in rest}
+        wrong = [
+            found
+            for found in wrong
+            if (found.claim.kind, found.claim.values) in still
+            or "<without>" in found.expected.label | found.expected.heads
+            or _EXTRA_RE.search(found.expected.text)
+            or _with_extra(found, extra)
+            or _BUT_FOR_RE.search(found.expected.text)
+            and not _ELIDED_RE.search(found.source.text)
+        ]
+    return wrong
+
+
+def _with_extra(found: Misplaced, extra: frozenset[str]) -> bool:
+    """"Room and breakfast: $65" is about both, and "Breakfast: $12" is not."""
+    claim, line = found.claim, found.expected
+    room = line.label - extra
+    return bool(line.label & extra) and _tells(room) and room <= claim.label | claim.heads
+
+
+def _asked(question: str) -> frozenset[str]:
+    return frozenset(word for word in _names(question) if word[0] != "~") | _rates(question)
+
+
+def _claims(answer: str) -> list[Entry]:
+    """The figures of a reply, each with the words that it has, and no others."""
+    return [
+        entry._replace(words={word: sure for word, sure in entry.words.items() if word[0] != "~"})
+        for entry in read_entries(answer)[:_CLAIMS]
+    ]
+
+
+def _accuse(
+    claims: Sequence[Entry],
+    lines: Sequence[Entry],
+    asked: frozenset[str],
+    theirs: Sequence[tuple[str, str]],
+) -> list[Misplaced]:
     found = []
+    hours = {line.values for line in lines if line.kind == _CLOCK and len(line.values) == 2}
     for claim in claims:
+        claim = _opens_and_closes(claim, claims, hours)
+        same = {value for value, kind in theirs if kind in ("", claim.kind)}
+        if claim.values <= same and not _MEASURED_RE.search(_before(claim)):
+            found.append(None)  # "Yes, you can cancel 60 days ahead", as they asked
+            continue
         parts = [claim]
         if claim.kind == _CLOCK and not any(line.values >= claim.values for line in lines):
             parts = [claim._replace(values=frozenset([value])) for value in sorted(claim.values)]
         wrong = (_misplaced(part, claims, lines, asked) for part in parts)
-        found.append(next(filter(None, wrong), None))
+        wrong = next(filter(None, wrong), None)
+        if wrong and claim.values <= same and _within_limit(claim, wrong.expected):
+            wrong = None
+        found.append(wrong)
     wrong = [misplaced for misplaced in found if misplaced and not misplaced.claim.denied]
     right = [claim for claim, other in zip(claims, found) if not other and not claim.denied]
     # "£36 for Dogs and £45 for Cats": with the £45 in its place, the £36 is not it.
     return [misplaced for misplaced in wrong if not _given(misplaced, right)]
 
 
+def _within_limit(claim: Entry, limit: Entry) -> bool:
+    """"Yes, you can return it within 10 days", if the page gives 30."""
+    if not _MAY_RE.search(claim.text) or "<before>" in claim.label or claim.kind == _CLOCK:
+        return False
+    if _AT_LEAST_RE.search(limit.text):
+        return False
+    mine, most = (
+        max(float(value) for value in entry.values) * _LENGTHS.get(entry.kind, 1)
+        for entry in (claim, limit)
+    )
+    return mine < most
+
+
+def _opens_and_closes(
+    claim: Entry, claims: Sequence[Entry], hours: Collection[frozenset[str]]
+) -> Entry:
+    """"We open at 8:00 and close at 18:00" as the "8:00 to 18:00" that the page has."""
+    if claim.kind != _CLOCK or len(claim.values) > 1:
+        return claim
+    for other in claims:
+        both = claim.values | other.values
+        if other.kind == _CLOCK and other.text == claim.text and both in hours:
+            label, words = claim.label | other.label, claim.words | other.words
+            return claim._replace(values=both, label=label, words=words)
+    return claim
+
+
 def _given(misplaced: Misplaced, claims: Sequence[Entry]) -> bool:
     """Whether the reply has the expected figure too, and for what the source gives it for."""
-    line, said = misplaced.expected, misplaced.claim.label | misplaced.claim.heads
-    return any(
-        line.values <= claim.values
-        and line.kind == claim.kind
-        and (
-            _tells((claim.label & (line.label | line.heads)) - said)
-            or _tells(line.label)
-            and line.label <= claim.label | claim.heads
-        )
-        for claim in claims
-    )
+    mine, line = misplaced.claim, misplaced.expected
+    said = mine.label | mine.heads
+    for claim in claims:
+        if claim.kind != line.kind or not line.values <= claim.values:
+            continue
+        if _tells((claim.label & (line.label | line.heads)) - said):
+            return True
+        if _tells(line.label) and line.label <= claim.label | claim.heads:
+            return True
+        if claim.text != mine.text:
+            continue
+        # "The £6 fee is waived if you pay in £1,500": the page has "if you pay in £1,500".
+        lead = tokenize(_before(claim))[-3:]
+        if not said or lead and lead == tokenize(_before(line))[-3:]:
+            return True
+        # "It brings the excess down from $3,000 to $800."
+        between = claim.text.partition(mine.written)[2].partition(claim.written)[0]
+        if _CHANGE_RE.search(claim.text) and _FROM_RE.search(_before(mine)):
+            if len(between) < _JOINT and _INTO_RE.search(between):
+                return True
+    return False
 
 
 def _misplaced(
@@ -377,11 +642,13 @@ def _misplaced(
     others = [
         line
         for line in lines
-        if line.kind not in ("", claim.kind)
-        and not _as_long(claim, line)
-        or not (line.values <= claim.values or line.values >= claim.values)
+        if not _as_long(claim, line)
+        and (
+            line.kind not in ("", claim.kind)
+            or not (line.values <= claim.values or line.values >= claim.values)
+        )
     ]
-    if not own or not others or any(line.titled for line in own):
+    if not own or not others or any(line.titled and line.kind != _MONEY for line in own):
         return None
 
     elsewhere = _elsewhere(claim, claims)
@@ -456,20 +723,94 @@ def _misplaced(
             and apart <= context - elsewhere
             and not apart.isdisjoint(said)
         )
-        # "The limit is $200", with "Limit: $500" and "Limit abroad: $200" on the page.
+        # "The limit is $200", with "Limit: $500" and "Limit abroad: $200" on the page. In
+        # another document, "From May 1, the limit is $200" may be the one that counts.
         fits_without_more = (
             score >= own_fit - 1e-9
+            and line.doc == source.doc
             and line.label < source.label
             and line.heads == source.heads
             and _tells(line.label)
             and claim.label <= line.label | line.heads
             and _tells(source.label - line.label - context)
         )
-        if fits_better or fits_what_differs or fits_without_more:
+        if not (fits_better or fits_what_differs or fits_without_more):
+            continue
+        if source.titled and not claim.label <= line.label | line.heads:
+            continue  # what the heading is about may be below it
+        if not _explained(claim, source, line, said, context):
             found.append((score, line))
     if not found:
         return None
     return Misplaced(claim, source, max(found, key=lambda pair: pair[0])[1])
+
+
+def _explained(
+    claim: Entry, source: Entry, line: Entry, said: frozenset[str], context: frozenset[str]
+) -> bool:
+    """Whether the reply may have its figure and still name what another line is about."""
+    # "Rooms start at $90", with "Extra bed in the room: $25" on the page.
+    if claim.kind != _CLOCK and _LEAST_RE.search(claim.text) and not line.label <= context:
+        return True
+    if _OTHER in claim.label and not line.sure(_OTHER):  # "the other regions"
+        return True
+    # "The booking fee of the barbecue area is $80", with "Fee: $80" below "Barbecue area" and
+    # "Booking fee: $200" below "Ballroom".
+    if _tells((source.heads - line.heads) & context):
+        if _tells(line.heads - source.heads - context):
+            return True
+    # "In the first month, the Premium costs $9.90", with "any plan" on the page.
+    every = _EVERY_RE.search(source.text)
+    if every:
+        label = source.label - _every()
+        if label - _words(every[1]) <= context and _tells(
+            frozenset(word for word in label & said if line.sure(word) <= _FAR)
+        ):
+            return True
+    # "After the trial period, it costs $49": $19 is what the page gives for that period.
+    if "<after>" in claim.label and not line.sure("<after>"):
+        over = _names(" . ".join(_OVER_RE.findall(claim.text)))
+        apart = {word for word in line.label if word[0] not in "/<" and source.sure(word) <= _FAR}
+        if apart and apart <= over:
+            return True
+    # "On the monthly plan, enrolment costs $60": only the line of the $60 is about
+    # enrolment. The monthly plan, with a price of its own, is the customer's.
+    topic = _topic(source)
+    theirs = topic & said - line.words.keys()
+    apart = not any(word[0] != "/" for word in source.label & line.label)
+    if theirs and 2 * len(theirs) >= len(topic) and apart:
+        return True
+    # "Between 30 and 90 days before, we refund 50%", after "More than 90 days before, 80%".
+    when, otherwise = _conditions(source), _conditions(line)
+    if when and when <= context and not when <= line.words.keys():
+        return True
+    return bool(
+        when & otherwise
+        and not (when | otherwise) & context
+        and line.text != source.text
+        and _SCALE_RE.search(line.text)
+        and _SCALE_RE.search(source.text)
+    )
+
+
+@lru_cache(maxsize=1)
+def _every() -> frozenset[str]:
+    return _words("qualquer todos todas any all every cualquier qualsiasi qualunque tutti tutte")
+
+
+def _conditions(line: Entry) -> set[str]:
+    return {word for word, sure in line.words.items() if word[0] == "=" and sure > _FAR}
+
+
+def _before(line: Entry) -> str:
+    found = re.search(rf"(?<!\d){re.escape(line.written)}(?!\d)", line.text)
+    return line.text[: found.start()] if found else ""
+
+
+def _topic(line: Entry) -> frozenset[str]:
+    """What a sentence is about: its words before the figure, if there are any."""
+    label = frozenset(word for word in line.label if word[0] not in "/<=≤")
+    return label & _words(_before(line)) or label
 
 
 def _comparable(claim: Entry, line: Entry) -> bool:
@@ -518,7 +859,7 @@ def _tells(label: frozenset[str]) -> bool:
     return any(word[0] not in "/<" for word in label)
 
 
-def _pages(evidence: Sequence[Chunk]) -> Iterator[str]:
+def _pages(evidence: Sequence[Chunk]) -> Iterator[tuple[str, str]]:
     """The passages of the evidence, with the chunks that follow each other in one.
 
     A title is not about what comes after a part that was not retrieved.
@@ -526,10 +867,10 @@ def _pages(evidence: Sequence[Chunk]) -> Iterator[str]:
     documents: dict[str, list[Chunk]] = {}
     for chunk in evidence:
         documents.setdefault(chunk.doc_id, []).append(chunk)
-    for chunks in documents.values():
+    for doc, chunks in documents.items():
         text, start, end = "", 0, 0
-        for chunk in sorted(chunks, key=lambda chunk: chunk.start or 0):
-            begin = chunk.start or 0  # a retriever of one's own may not know it
+        for chunk in sorted(chunks, key=_offset):
+            begin = _offset(chunk)
             shared = end - begin
             if text and text.startswith(chunk.text, begin - start):
                 continue
@@ -539,18 +880,28 @@ def _pages(evidence: Sequence[Chunk]) -> Iterator[str]:
                 text += "\n\n" + chunk.text
             else:
                 if text:
-                    yield text
+                    yield doc, text
                 text, start = chunk.text, begin
             end = begin + len(chunk.text)
-        yield text
+        yield doc, text
+
+
+def _offset(chunk: Chunk) -> int:
+    """Where a chunk starts. A retriever of one's own may not know it, or give "45"."""
+    try:
+        return int(chunk.start)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 # -- reading a text ------------------------------------------------------
 
 
 @lru_cache(maxsize=32)
-def _read_page(text: str) -> tuple[Entry, ...]:
-    return read_entries(text)
+def _read_page(doc: str, text: str) -> tuple[Entry, ...]:
+    if _CUT_NAME_RE.match(text):  # a chunk does not start with the "**" of its first line
+        text = "**" + text
+    return tuple(entry._replace(doc=doc) for entry in read_entries(text))
 
 
 class _Part(NamedTuple):
@@ -575,8 +926,9 @@ class _Part(NamedTuple):
     ) -> Entry:
         # Without a word of its own ("It takes 5 days."), it is about what comes before.
         heads |= self.lead
-        alone = not self.label
-        words = dict.fromkeys(above, _FAR if self.label or before else _NEAR)
+        label = frozenset(word for word in self.label if word[0] != "~")
+        alone = not label
+        words = dict.fromkeys(above, _FAR if label or before else _NEAR)
         words.update(dict.fromkeys(self.near, _SURE if alone else _NEAR))
         words.update(dict.fromkeys(before, _SURE if alone and not self.lead else _NEAR))
         words.update(dict.fromkeys(self.label | heads, _SURE))
@@ -585,8 +937,8 @@ class _Part(NamedTuple):
             numbers=tuple(dict.fromkeys(figure.number for figure in self.figures)),
             written=self.written,
             kind=self.figures[0].kind,
-            label=self.label,
-            heads=heads,
+            label=label,
+            heads=frozenset(word for word in heads if word[0] != "~"),
             words=words,
             text=text,
             titled=titled,
@@ -601,6 +953,7 @@ def read_entries(text: str) -> tuple[Entry, ...]:
     found: list[Entry] = []
     titles: list[tuple[int, str]] = []
     header: list[str] | None = None  # of the table
+    group = ""  # the last first cell that is not blank
     paragraph: list[str] = []
     read: dict[str, tuple[int, Entry]] = {}  # the last figure of each family in the paragraph
     filled = False  # whether there is text below the last title
@@ -627,12 +980,20 @@ def read_entries(text: str) -> tuple[Entry, ...]:
             if _TABLE_RULE_RE.fullmatch(line):
                 header = header or [""]
             elif len(line) <= _LONGEST and len(cells) <= _FIGURES:
+                if header is None:
+                    group = ""
+                elif not group and not cells[0] and _second_header(header, cells):
+                    header = [" ".join(pair) for pair in zip(_filled(header), cells)]
+                    continue
+                elif header != [""] and len(cells) > 2 and not _WORD_RE.search(cells[0]):
+                    cells[0] = cells[0] if re.search(r"\d", cells[0]) else group
                 ruled = n + 1 < len(lines) and _TABLE_RULE_RE.fullmatch(lines[n + 1].strip())
                 # "1 kg", "5 kg": the title of a column has no figure to compare. The first
                 # row of a table that was cut in two is not one.
                 if header is None and not ruled and re.search(r"\d", "".join(cells[1:])):
                     header = [""]
                 found += _read_row(cells, header, line, heads)
+                group = cells[0] if header else ""
                 header = header or cells
             continue
         level, title = _title(lines, n)
@@ -643,7 +1004,8 @@ def read_entries(text: str) -> tuple[Entry, ...]:
         if level:
             titles = [other for other in titles if other[0] < level]
             above = _heads(titles)
-            found += [part.entry(line, above, titled=True) for part in _read_sentence(title)]
+            shown = title if level == _LINE_TITLE else line
+            found += [part.entry(shown, above, titled=True) for part in _read_sentence(title)]
             titles.append((level, title))
             heads = _heads(titles)
             paragraph, read, filled = [], {}, False
@@ -693,6 +1055,20 @@ def _read_row(
                 lead=part.lead | _names(column) | _rates(column),
             )
             yield part.entry(line, heads, titled=header is None)
+
+
+def _second_header(header: Sequence[str], cells: Sequence[str]) -> bool:
+    """Whether a row goes on with the titles: "Price | Breakfast" under "Weekend |"."""
+    named = [cell for cell in cells if _WORD_RE.search(cell)]
+    return len(header) == len(cells) and len(named) > 1 and not re.search(r"\d", "".join(cells))
+
+
+def _filled(header: Sequence[str]) -> Iterator[str]:
+    """The titles of the columns, where a merged one is only written in the first."""
+    last = ""
+    for title in header:
+        last = title or last
+        yield last
 
 
 def _cells(line: str) -> list[str]:
@@ -811,6 +1187,9 @@ def _sentences(line: str) -> Iterator[str]:
     start = 0
     for gap in _SENTENCE_RE.finditer(line):
         end = gap.start()
+        half = _HALF_RE.search(line, max(start, end - 6), end)
+        if half and _DAY_OR_ZONE_RE.match(line, gap.end()):
+            continue
         if not _SHORT_FORM_RE.search(line, max(start, end - 10), end):
             if line[start:end].strip():
                 yield line[start:end].strip()
@@ -882,13 +1261,15 @@ def _read_sentence(sentence: str, column: str = "") -> list[_Part]:
         near |= names(same[-1][-1].end, len(sentence))
         written = sentence[group[0].start : group[-1].end].strip()
         named = bool(_CALLED_RE.search(sentence[max(0, group[0].start - 30) : group[0].start]))
-        denied = _denied(sentence[: group[0].start], group[0])
+        denied = _denied(sentence[: group[0].start], group[0], sentence[group[-1].end :])
         parts.append(_Part(group, written, label, near, named, denied, lead))
     return parts
 
 
-def _denied(before: str, figure: Figure) -> bool:
-    before = normalize(before[-80:])
+def _denied(before: str, figure: Figure, after: str) -> bool:
+    before, after = normalize(before[-80:]), normalize(after[:40])
+    if _UNTRUE_RE.search(before) or _NOT_THAT_RE.match(after):
+        return True
     if figure.family == "time" and _DURING_RE.search(before):
         return False  # "do not rinse for 48 hours"
     return bool(_DENIED_RE.search(before))
@@ -925,15 +1306,23 @@ def _clause_end(text: str, a: Sequence[Figure], b: Sequence[Figure]) -> tuple[in
     None if nothing tells them apart: "24 hours 7 days a week".
     """
     start, end = a[-1].end, b[0].start
-    after, other = _FIRST_WORD_RE.match(text, start), _FIRST_WORD_RE.match(text, b[-1].end)
-    listed = _LAST_COMMA_RE.search(text[start:end])
-    if listed and after and other and after[1] == other[1]:
-        return start + listed.start(), start + listed.end()
+    comma = _LAST_COMMA_RE.search(text, start, end)
+    if comma and not _BUT_RE.search(text, start, end):
+        after, other = (_FIRST_WORD_RE.match(text, group[-1].end) for group in (a, b))
+        alone = "," not in text[start : comma.start()].lstrip(", ")
+        if after and other and after[1] == other[1] or alone and _followed(text, a, b):
+            return comma.span()
     named = not _bare(text, text.rfind(",", 0, a[0].start) + 1, a[0].start)
     cut = _cut(text[start:end], named=named)
     if cut:
         return start + cut[0], start + cut[1]
     return None if a[0].kind != b[0].kind else (end, start)
+
+
+def _followed(text: str, *groups: Sequence[Figure]) -> bool:
+    """Whether the names come after the figures: "$12 a night for cars and motorbikes"."""
+    found = ((group[-1], _AFTER_RE.match(text, group[-1].end)) for group in groups)
+    return all(after and _words(after[0]) - {figure.kind[1:]} for figure, after in found)
 
 
 def _cut(gap: str, *, named: bool = False) -> tuple[int, int] | None:
@@ -963,7 +1352,9 @@ def _cut(gap: str, *, named: bool = False) -> tuple[int, int] | None:
         if not _LINK_RE.fullmatch(gap, comma.end()) and gap[: comma.start()].strip()
     ]
     breaks = sorted(links + commas, key=lambda found: found.span())
-    breaks = breaks or list(_COMMA_RE.finditer(gap))
+    if not breaks:  # "3 dias – capital, 7 dias – interior"
+        breaks = list(_COMMA_RE.finditer(gap))
+        breaks = [found for found in breaks if gap[: found.start()].strip()] or breaks
     if breaks:
         return breaks[0].start(), breaks[-1].end()
     return (aside, aside) if aside >= 0 else None
@@ -979,6 +1370,8 @@ def _figures(text: str, column: str = "") -> list[Figure]:
         found[n] = _like_next(text, found[n], found[n + 1])
     for n in range(1, len(found)):  # "às 7h, 12h e 19h", "2 dias no Sul e 4 no Norte"
         found[n] = _like_previous(text, found[n - 1], found[n])
+        if _opening_hours(text, found[n - 1], found[n]):
+            found[n - 1 : n + 1] = map(_as_clock, found[n - 1 : n + 1])
     return found
 
 
@@ -1010,6 +1403,9 @@ def _like_previous(text: str, a: Figure, b: Figure) -> Figure:
     if a.kind == _CLOCK:
         listed = _TO_RE.fullmatch(gap) or _AND_RE.fullmatch(gap)
         return _as_clock(b) if b.kind == "hour" and listed and not _hours(text, b) else b
+    if a.kind == _MONEY and re.fullmatch(r"\s?[-–—]\s?|\s(?:a|to|até|hasta)\s", gap):
+        joined = not b.kind or b.kind[0] == "#" and not gap.startswith(" ")
+        return b._replace(kind=_MONEY) if joined and float(b.value) > float(a.value) else b
     if b.kind or a.kind[:1] in ("", "#") or a.kind == _MONEY or len(b.number) > 3:
         return b
     # Not "5 days, Zone 2"
@@ -1018,6 +1414,17 @@ def _like_previous(text: str, a: Figure, b: Figure) -> Figure:
     if called and not _bare(called[1]) and normalize(called[1]) not in STOPWORDS:
         return b
     return b._replace(kind=a.kind) if re.search(r",|\b(?:e|y|and)\b", gap) else b
+
+
+def _opening_hours(text: str, a: Figure, b: Figure) -> bool:
+    """Whether "8h-18h" and "de 9 a 18 h" are times of the day, unlike "em 24h a 48h"."""
+    if not a.kind == b.kind == "hour" or _hours(text, a) or _hours(text, b):
+        return False
+    if "." in a.number + b.number or not _TO_RE.fullmatch(_between(text, a, b)):
+        return False
+    lasting = _LASTING_RE.search(normalize(text[max(0, a.start - 30) : a.start].strip()) + " ")
+    first, last = int(a.number), int(b.number)
+    return not lasting and 5 <= first <= 14 and first + 3 <= last <= 24
 
 
 def _hours(text: str, figure: Figure) -> bool:
@@ -1043,17 +1450,27 @@ def _figure(text: str, match: re.Match[str], number: str, column: str) -> Figure
         return figure._replace(kind=_MONEY)
     if match["percent"]:
         return figure._replace(kind=_PERCENT)
+    if _ALWAYS_RE.match(text, start):  # "24/7"
+        return figure._replace(kind="hour")
+    if number == "7" and _ALWAYS_RE.fullmatch(text, max(0, start - 5), end) or (
+        number == "7" and _ALWAYS_RE.fullmatch(text, max(0, start - 3), end)
+    ):
+        return figure._replace(kind="day")
     lasting = lasting or column == "minute"
     if clock["minute"] and lasting and not clock["half"]:
         lasts = clock
-    if lasts and not (at and lasts[3]):
+    if lasts and not at:
         hours, minutes = filter(None, lasts.groups())
         value = str(60 * int(hours) + int(minutes))
         return figure._replace(value=value, kind="minute", end=lasts.end())
     if int(clock["hour"]) <= 24:
-        if clock["minute"] or clock["half"] or (clock["h"] and at):
+        opens = 6 <= int(clock["hour"]) < 24 and _OPEN_RE.search(before)
+        opens = opens and not _BEFORE_RE.match(text, clock.end())
+        opens = opens and (not _COLON_RE.search(before) or _HOURS_RE.search(before))
+        if clock["minute"] or clock["half"] or (clock["h"] and (at or opens)):
             value = _o_clock(clock["hour"], clock["minute"], clock["half"])
-            return figure._replace(value=value, kind=_CLOCK, end=clock.end())
+            end = (lasts or clock).end()  # "das 8h30min"
+            return figure._replace(value=value, kind=_CLOCK, end=end)
     if clock["h"]:
         figure = figure._replace(end=clock.end())
     if unit:
@@ -1107,13 +1524,33 @@ def _key(word: str) -> str:
 
 
 def _words(text: str) -> frozenset[str]:
-    """The words that may tell what a figure is about."""
-    text = _JOINED_RE.sub(r"\1\2\3", _AVERAGE_RE.sub(" ", normalize(text)))
-    return frozenset(
-        _SAME.get(word) or _key(word)
+    """The words that may tell what a figure is about.
+
+    "Monday to Wednesday" gives "~tuesday" too, which it has without saying it.
+    """
+    text = normalize(_SHORT_WEEK_RE.sub("lunes a viernes", text))
+    within = _within(text)
+    text = _JOINED_RE.sub(r"\1\2\3", _AVERAGE_RE.sub(" ", text))
+    return within | frozenset(
+        _SAME.get(word) or _key(_IN_FULL.get(word, word))
         for word in plain_words(text, names=_NAMES)
         if word not in _PLAIN
     ) | frozenset(_CODE_RE.findall(text))
+
+
+def _within(text: str) -> frozenset[str]:
+    """The days of "Monday to Friday", and the months of "June to September"."""
+    found: set[str] = set()
+    for first, last in _SPAN_RE.findall(text):
+        for cycle in _CYCLES:
+            places = [n for name in (first, last) for n, x in enumerate(cycle) if name in x]
+            if len(places) == 2:
+                steps = range(1, (places[1] - places[0]) % len(cycle))
+                found.update(cycle[(places[0] + step) % len(cycle)][0] for step in steps)
+    for groups in _ALL_WEEK_RE.findall(text):
+        week = next(cycle for cycle, phrase in zip(_CYCLES, groups) if phrase)
+        found.update(names[0] for names in week)
+    return frozenset("~" + _key(_IN_FULL.get(name, name)) for name in found)
 
 
 def _rates(text: str) -> frozenset[str]:

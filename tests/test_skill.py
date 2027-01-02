@@ -80,7 +80,7 @@ def test_skill_metadata_and_pack_list_match_the_package():
     assert re.findall(r"`(\w+)`", listed) == available_packs()
 
 
-@pytest.mark.parametrize("version", ["0.1.0", "0.1.1", "0.1.2"])
+@pytest.mark.parametrize("version", ["0.1.0", "0.1.1", "0.1.2", "0.1.3"])
 def test_refuses_versions_that_miss_wrong_figures(monkeypatch, version):
     monkeypatch.setattr(ancora, "__version__", version)
     script = SKILL / "scripts" / "check_answers.py"

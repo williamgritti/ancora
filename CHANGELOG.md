@@ -1,19 +1,47 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
 
 ### Added
 - **A figure has to belong to what the reply says.** "Standard delivery takes 12 business days"
-  passed if the page gave 5 days for standard delivery and 12 for the North region, because
-  the 12 is in the passage. Each figure is now read with what it is said of: its clause, the
-  title or question above it, the sentence before, its row and column in a table. The reply is
-  `unsafe_numeric` if another line of the passage has a figure of the same kind and fits its words
-  clearly better. `ClaimCheck.reason` quotes both lines. It works on prices, percentages,
-  times of the day, durations (also "24 hours" against "14 days"), sizes and counted things
-  ("10 users"), in Portuguese, English, Spanish and Italian. What the reply denies ("it does
-  not take 12 days") is not held against it. Most calendar dates are not compared, and it
-  does not know synonyms: see "What Ancora is not" in the README.
-- `GroundingChecker(match_figures=False)` turns the new check off.
+  passed if the page gave 5 days for standard delivery and 12 for the North region, because the
+  12 is in the passage. Each figure is now read with what it is said of: its clause, the title
+  or question above it, the sentence before, its row and column in a table. The reply is
+  `unsafe_numeric` if another line of the retrieved passages has a figure of the same kind and
+  fits its words clearly better. `ClaimCheck.reason` quotes both lines, without the title or the
+  column that may tell them apart. It works on prices, percentages, times of the day, durations
+  (also "24 hours" against "14 days"), sizes and counted things ("10 users"), in Portuguese,
+  English, Spanish and Italian.
+
+  The new check does not count these against a reply: what it denies ("it does not take 12
+  days"), what it leaves out ("5 days, except in the North region"), what a price includes
+  ("€121 including VAT"), a figure of the customer's that is within the limit ("yes, you can
+  return it within 10 days", if the page gives 30) and the customer's own plan or product ("on
+  the monthly plan, the assessment costs $70").
+- `GroundingChecker(match_figures=False)` turns the new check off. It is part of `check_answer`
+  and does nothing in `check_claim`.
+
+### Before you upgrade
+This only makes the gate stricter: it delivers no reply that was blocked before. Expect a few more
+handoffs. A right reply may be blocked when
+- its words are closer to another line, such as "bike rental" if the page has "bicycle rental"
+  and "bike helmet rental";
+- two documents give different figures for the same thing, one of them out of date.
+
+To see what changes for you, run the same replies with and without the new check and read those
+that differ. This is the call without it:
+
+```python
+checker = GroundingChecker(match_figures=False)
+Ancora.from_directory("./kb", checker=checker).ask(question, provider=ScriptedProvider([reply]))
+```
+
+`unsupported_numbers` now also lists figures that are in your documents and belong to something
+else. Their `reason` contains "for something else". A check takes a little longer, still a few
+milliseconds for a usual reply.
+
+It misses most calendar dates, and it does not know synonyms: see "What Ancora is not" in the
+README.
 
 ## 0.1.3
 

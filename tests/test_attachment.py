@@ -621,6 +621,405 @@ class TestChecks:
         assert misplaced_figures("Standard delivery takes 12 business days.", [chunk])
 
 
+PLANS = (
+    "# Planos\n\nMensal: R$ 120\n\nAnual: R$ 1.080\n\n"
+    "Avaliação física obrigatória: R$ 70.\n\nMatrícula: grátis no anual. "
+    "Nos outros, a matrícula custa R$ 60.\n"
+)
+REFUNDS = (
+    "Cancelamento: com mais de 90 dias de antecedência, devolvemos 80% do valor pago. "
+    "Entre 30 e 90 dias, devolvemos 50%.\n\n"
+    "Remarcação com 60 dias de antecedência."
+)
+STORES = (
+    "# Mall store\n\nMon-Fri: 9:00 am to 8:00 pm\n\nSunday: 11:00 am to 6:00 pm\n\n"
+    "# Airport store\n\nEvery day: 5:00 am to 11:00 pm\n\n"
+    "Story time is on Tuesday from 4:00 pm to 5:00 pm.\n"
+)
+ISLANDS = "El envío estándar tarda 5 días.\n\nEl envío a las islas tarda 12 días."
+ROOMS = "Standard: $90 per night\n\nAn extra bed in the room costs $25 per night."
+
+VAT = (
+    "| Service | Net | VAT | Total |\n|---|---|---|---|\n"
+    "| Basic | €100 | €21 | €121 |\n| Full | €200 | €42 | €242 |\n"
+)
+ONLINE = "The fee is $20 if you registered online and $35 if you did not."
+TURBO = (
+    "| Plano | Preço mensal |\n|---|---|\n| Família | R$ 99,90 |\n| Turbo | R$ 139,90 |\n\n"
+    "Nos três primeiros meses, o plano Turbo sai por R$ 109,90.\n"
+)
+GYM = "The gym costs $49 per month. During the trial period, the gym costs $19 per month."
+ANY = (
+    "| Plano | Preço mensal |\n|---|---|\n| Básico | R$ 18,90 |\n| Premium | R$ 44,90 |\n\n"
+    "No primeiro mês, qualquer plano sai por R$ 9,90.\n"
+)
+EXCESS = (
+    "Seguro básico incluído, com franquia de R$ 3.000. "
+    "O seguro completo custa R$ 39 por dia e reduz a franquia para R$ 800."
+)
+HALLS = (
+    "## Salão de festas\n\nCapacidade para 60 pessoas. Taxa de reserva de R$ 200.\n\n"
+    "## Churrasqueira\n\nCapacidade para 25 pessoas. Taxa de R$ 80.\n"
+)
+RETURNS = "Full-price items: return them within 30 days.\n\nSale items: return them within 14 days."
+GUIDE = "Notice for groups of 15 is 10 days.\nNotice for couples is 5 days."
+WITHOUT = (
+    "## With a receipt\n\nYou have 30 days to return the item.\n\n"
+    "## Without a receipt\n\nYou have 14 days to return the item.\n"
+)
+TOURS = (
+    "**City tour — $49**\nIncludes the cathedral and the castle. Audio guide: $6.\n\n"
+    "**Night tour — $65**\nIncludes dinner by the river. Wine: $12."
+)
+CLOTHES = "Returns of clothing: 30 days. Returns of electronics: 7 days."
+RETURN = "Returns are accepted within 30 days. Refunds are paid in 10 days."
+MONTHS = "The first 3 months cost $10 a month. After that, the price is $30 a month."
+FIRST = (
+    "Any plan costs $9.90 in the first month. After that, Basic costs $20 and Premium costs $40."
+)
+SUITES = (
+    "All rooms have a cleaning fee of $80. Master suite: $500 per night. "
+    "Standard room: $200 per night."
+)
+BREAKFAST = "Room only: $50 per night. Room and breakfast: $65 per night."
+ROOM = "Deposit for the room: $100.\n\nCleaning fee for the room: $200."
+
+
+class TestWhatTheCustomerBringsUp:
+    """The reply names a thing that has another figure, and is right all the same."""
+
+    @pytest.mark.parametrize(
+        "page, question, reply",
+        [
+            # a fee for everybody, and the plan of the customer
+            (PLANS, "", "No plano mensal, a avaliação física custa R$ 70."),
+            (PLANS, "", "A matrícula do plano mensal custa R$ 60."),
+            # what is left out
+            (ENTREGA, "", "O prazo é de 5 dias úteis, exceto na região Norte."),
+            (ENTREGA, "", "Fora da região Norte, o prazo é de 5 dias úteis."),
+            (ENTREGA, "", "O prazo é de 5 dias úteis, mas na região Norte é maior."),
+            (ENTREGA, "", "Para as demais regiões, o prazo é de 5 dias úteis."),
+            (DELIVERY, "", "Delivery takes 5 business days, except in the North region."),
+            (DELIVERY, "", "If you are not in the North region, delivery takes 5 business days."),
+            (ISLANDS, "", "El envío tarda 5 días, excepto a las islas."),
+            (ISLANDS.replace("islas", "isole"), "", "El envío tarda 5 días, tranne per le isole."),
+            (
+                "Returns are accepted within 30 days.\n\nReturns of sale items: 7 days.",
+                "Can I return a dress? It was not a sale item.",
+                "Returns are accepted within 30 days.",
+            ),
+            # what the customer said
+            (
+                REFUNDS.replace("Cancelamento: com mais de 90", "Cancelamento: com 30"),
+                "Posso cancelar com 60 dias de antecedência?",
+                "Sim, você pode cancelar com 60 dias de antecedência.",
+            ),
+            (
+                "Salão Principal: até 250 pessoas\n\nJardim: até 150 pessoas",
+                "Somos 150 pessoas, qual salão?",
+                "Para 150 pessoas, recomendamos o Salão Principal.",
+            ),
+            # one step of a scale
+            (REFUNDS, "", "Para cancelamento entre 30 e 90 dias, devolvemos 50% do valor pago."),
+            (REFUNDS, "", "Nesse prazo de cancelamento, devolvemos 50% do valor pago."),
+            # the least of several
+            (ROOMS, "", "Rooms start at $90 per night."),
+            (ROOMS, "", "The cheapest room costs $90 per night."),
+            # the days of a week
+            (STORES, "", "On Friday the mall store closes at 8:00 pm."),
+            (STORES, "", "On Tuesday the mall store is open from 9:00 am to 8:00 pm."),
+            (STORES, "", "The airport store is open on Sunday from 5:00 am to 11:00 pm."),
+            (
+                "Alta temporada (junho a setembro): R$ 140\n\nEm agosto, o clube custa R$ 30.",
+                "",
+                "Em agosto, a diária custa R$ 140.",
+            ),
+            (
+                "L-V: 9:00 a 20:00\n\nEl taller atiende de lunes a viernes de 9:00 a 13:00.",
+                "",
+                "La tienda abre de lunes a viernes de 9:00 a 20:00.",
+            ),
+            # what is included or not, and has a price of its own
+            (VAT, "", "The Basic service costs €121 including VAT."),
+            (VAT, "", "The Basic service costs €121 (VAT included)."),
+            (VAT, "", "The Basic service costs €100 plus VAT."),
+            ("| Quarto | Preço | Café |\n|---|---|---|\n| Simples | R$ 80 | R$ 12 |\n", "")
+            + ("O quarto simples custa R$ 80, café da manhã não incluído.",),
+            # the other half of an "if"
+            (ONLINE, "I didn't register online.", "The fee is $35 if you did not register online."),
+            (ONLINE, "", "Since you have not registered online, the fee is $35."),
+            # the limit of a fee
+            (
+                "Late fees are £2 a day, up to £20. "
+                "Accounts with more than £50 in fees are blocked.",
+                "",
+                "Late fees are £2 a day, but never more than £20.",
+            ),
+            # once the offer is over, or for any plan
+            (TURBO, "", "Depois dos três primeiros meses, o plano Turbo custa R$ 139,90 por mês."),
+            (TURBO, "", "Nos três primeiros meses, o plano Turbo custa R$ 109,90 por mês."),
+            (GYM, "", "After the trial period, the gym costs $49 per month."),
+            (ANY, "", "No primeiro mês, o plano Premium sai por R$ 9,90."),
+            # from one figure to another
+            (EXCESS, "", "O seguro completo reduz a franquia de R$ 3.000 para R$ 800."),
+            (
+                "Plus account: £6 a month\n\nThe Plus fee is waived if you pay in £1,500 a month.",
+                "",
+                "The £6 fee is waived if you pay in £1,500 a month.",
+            ),
+            # the heading has the price, and the text below it what the price is for
+            (TOURS, "", "The tour with dinner costs $65."),
+            (TOURS, "", "The tour that includes the castle costs $49."),
+            (
+                "## What is the $25 fee on my bill?\n\n"
+                "It is the late fee. The reconnection fee is $40.",
+                "",
+                "The late fee is $25.",
+            ),
+            # a refusal, and a figure within the limit
+            (
+                CLOTHES,
+                "Can I return electronics in 30 days?",
+                "Sorry, returns of electronics within 30 days are not accepted; you have 7 days.",
+            ),
+            (
+                "Entrega padrão: 5 dias. Entrega expressa: 2 dias.",
+                "A entrega padrão chega em 2 dias?",
+                "Infelizmente a entrega padrão em 2 dias não está disponível; são 5 dias.",
+            ),
+            (RETURN, "Can I return it within 10 days?", "Yes, you can return it within 10 days."),
+            (
+                "Basic plan: 10 users. Trial: 5 users.",
+                "Can I have 5 users on the Basic plan?",
+                "Yes, you can have 5 users on the Basic plan.",
+            ),
+            # after a period with a figure of its own
+            (MONTHS, "", "After the first 3 months, the price is $30 a month."),
+            # what goes for all
+            (FIRST, "", "In the first month, Premium costs $9.90."),
+            (SUITES, "", "The cleaning fee of the master suite is $80."),
+            (
+                "Clothes can be returned within 60 days. "
+                "Electronics can be returned within 14 days.",
+                "",
+                "Clothes can be returned within 60 days, not including electronics.",
+            ),
+            (BREAKFAST, "", "The room, breakfast not included, is $50 per night."),
+            # the two ends of the opening hours
+            (
+                "Sunday 8:00 to 18:00. The sauna opens at 15:00.",
+                "",
+                "We open at 8:00 and close at 18:00 on Sunday.",
+            ),
+            # the page has another word for the same fee in another section
+            (HALLS, "", "A taxa de reserva da churrasqueira é de R$ 80."),
+            (HALLS, "", "A reserva da churrasqueira: R$ 80."),
+            # what it is not, said after the figure or before the sentence
+            (ENTREGA, "", "12 dias úteis não é o prazo padrão."),
+            (DELIVERY, "", "It is not true that standard delivery takes 12 business days."),
+        ],
+    )
+    def test_passes(self, page, question, reply):
+        assert not rejected(page, reply, question)
+
+    @pytest.mark.parametrize(
+        "page, question, reply",
+        [
+            (PLANS, "", "O plano mensal custa R$ 70."),
+            (PLANS, "", "A avaliação física custa R$ 120."),
+            (ENTREGA, "", "O prazo padrão é de 12 dias úteis, exceto em feriados."),
+            (DELIVERY, "", "Standard delivery takes about 12 business days, but may be faster."),
+            (ISLANDS, "", "El envío a las islas tarda 5 días, no más."),
+            (REFUNDS, "", "Com mais de 90 dias de antecedência, devolvemos 50% do valor pago."),
+            (STORES, "", "On Sunday the mall store is open from 9:00 am to 8:00 pm."),
+            (ROOMS, "", "An extra bed costs $90 per night."),
+            # to agree with the customer is an answer too
+            (DELIVERY, "Is it 12 days?", "Yes, standard delivery takes 12 business days."),
+            (ENTREGA, "São 12 dias?", "Sim, 12 dias úteis é o prazo padrão."),
+            (ENTREGA, "O prazo padrão é 12 dias?", "Sim, o prazo padrão é de 12 dias úteis."),
+            (RETURNS, "Can I return it within 30 days?", "Yes, sale items within 30 days."),
+            (ENTREGA, "Chega em 12 dias?", "Sim, a entrega padrão chega em 12 dias úteis."),
+            (GUIDE, "The notice for groups of 15: 5 days?", "Yes, for groups of 15 it is 5 days."),
+            (
+                "The Basic plan allows 10 users. The Pro plan allows 50 users.",
+                "Does the Basic plan allow 50 users?",
+                "Yes, the Basic plan allows 50 users.",
+            ),
+            (
+                CLOTHES,
+                "Can I return electronics in 30 days?",
+                "Yes, you can return electronics within 30 days.",
+            ),
+            (
+                "Basic plan: at least 10 users. Trial: 5 users.",
+                "Can I have 5 users on the Basic plan?",
+                "Yes, you can have 5 users on the Basic plan.",
+            ),
+            # a rule for all, and the exception to it
+            (
+                "All items can be returned within 30 days. "
+                "Sale items can be returned within 7 days.",
+                "Can I return a sale item?",
+                "Sale items can be returned within 30 days.",
+            ),
+            (
+                "Delivery to all regions takes 5 days. Delivery to the North region takes 12 days.",
+                "",
+                "Delivery to the North region takes 5 days.",
+            ),
+            (
+                "Todos los pedidos se envían en 2 días. "
+                "Los pedidos personalizados se envían en 10 días.",
+                "",
+                "Los pedidos personalizados se envían en 2 días.",
+            ),
+            (FIRST, "", "Premium costs $9.90."),
+            (SUITES, "", "The master suite costs $80."),
+            (MONTHS, "", "In the first 3 months, the price is $30 a month."),
+            (BREAKFAST, "", "The room, breakfast included, is $50 per night."),
+            # the same words, and not the same thing
+            (VAT, "", "The Basic service costs €242 including VAT."),
+            (TURBO, "", "O plano Turbo custa R$ 139,90 nos três primeiros meses."),
+            (ANY, "", "O plano Premium custa R$ 9,90 por mês."),
+            (HALLS, "", "A taxa do salão de festas é de R$ 80."),
+            (WITHOUT, "", "Without a receipt you have 30 days to return the item."),
+            # said of the thing, and not of the figure
+            (ROOM, "", "The deposit for the room of $200 is not refundable."),
+            # "since", and not "from $30"
+            (
+                "La garantía de los móviles nuevos es de 3 años desde la entrega.\n"
+                "La garantía de los móviles reacondicionados, con factura, es de 1 año "
+                "desde la entrega.",
+                "",
+                "Los móviles reacondicionados tienen 3 años de garantía desde la entrega.",
+            ),
+        ],
+    )
+    def test_does_not(self, page, question, reply):
+        assert rejected(page, reply, question)
+
+    def test_a_drink_without_alcohol_is_a_thing_of_its_own(self):
+        page = "Pacote de bebidas: R$ 249\n\nPacote de bebidas sem álcool: R$ 129"
+        assert rejected(page, "O pacote de bebidas sem álcool custa R$ 249.")
+        assert not rejected(page, "O pacote de bebidas sem álcool custa R$ 129.")
+
+    def test_a_newer_document_may_have_the_last_word(self):
+        pages = "Shipping costs $9.", "From March 1, shipping costs $12 for all orders."
+        reply = "Shipping costs $12."
+        assert not misplaced_figures(reply, evidence(*pages))
+        assert misplaced_figures(reply, evidence("\n\n".join(pages)))
+
+
+class TestHowAPageIsRead:
+    @pytest.mark.parametrize(
+        "page, right, wrong",
+        [
+            # the name after the figure
+            (
+                "Parking: $12 a night for cars and motorbikes, $30 a night for vans.",
+                "Parking for motorbikes costs $12 a night.",
+                "Parking for motorbikes costs $30 a night.",
+            ),
+            (
+                "Entrega: 3 dias – capital, 7 dias – interior.",
+                "A entrega na capital leva 3 dias.",
+                "A entrega na capital leva 7 dias.",
+            ),
+            # a cell that goes on with the one above
+            (
+                "| Room | Season | Price |\n|---|---|---|\n| Standard | Low | $100 |\n"
+                "| | High | $150 |\n| Suite | Low | $200 |\n| | High | $280 |\n",
+                "The Standard room costs $150 in high season.",
+                "The Standard room costs $280 in high season.",
+            ),
+            # "a.m." does not end the sentence
+            (
+                "Open 9 a.m. to 5 p.m. Monday to Friday and 10 a.m. to 2 p.m. Saturday.",
+                "On Saturday it is open from 10 a.m. to 2 p.m.",
+                "On Saturday it is open from 9 a.m. to 5 p.m.",
+            ),
+            # opening hours without minutes
+            (
+                "Loja do centro: 8h-18h\n\nLoja do shopping: 10h às 22h",
+                "A loja do centro abre das 8h às 18h.",
+                "A loja do centro abre das 10h às 22h.",
+            ),
+            ("Chat: 24/7\n\nPhone: 8 hours a day", "Chat: 24 hours a day", "Phone: 24 hours a day"),
+            (
+                "Shop hours on Mondays to Fridays: 9:00 to 18:00.\n"
+                "Shop hours on Saturdays: 9:00 to 13:00.",
+                "On Wednesday the shop hours are 9:00 to 18:00.",
+                "On Wednesday the shop hours are 9:00 to 13:00.",
+            ),
+            # "até 12h" after a colon is a deadline, except after a day
+            (
+                "Segunda a sexta: até 18h. Sábado: até 12h.",
+                "No sábado atendemos até 12h.",
+                "No sábado atendemos até 18h.",
+            ),
+            ("Pix: até 12h\n\nBoleto: até 48h", "Boleto: até 48h", "Boleto: até 12h"),
+            # names of plans: a unit, and a price in the title
+            (
+                "| Plano | Preço |\n|---|---|\n| Turbo | R$ 139,90 |\n| Giga | R$ 199,90 |\n",
+                "O plano Giga custa R$ 199,90.",
+                "O plano Giga custa R$ 139,90.",
+            ),
+            (
+                "**Plano Prata** — R$ 129,90 por mês\n- Aulas coletivas\n\n"
+                "**Plano Black** — R$ 179,90 por mês\n- Natação\n",
+                "O Plano Prata custa R$ 129,90 por mês.",
+                "O Plano Prata custa R$ 179,90 por mês.",
+            ),
+            ("Sofa: $60-90\n\nRug: $40", "A rug costs $40.", "A rug costs $90."),
+            # a name in bold, with one star or two
+            ("**Europe** $8\n\n**World** $14", "Europe costs $8.", "Europe costs $14."),
+            ("*Europe* $8\n\n*World* $14", "Europe costs $8.", "Europe costs $14."),
+            # characters that one does not see, and a lost space
+            (
+                "Ba\u00adsic plan: $9\u200b\n\n\ufeffPro plan: $29",
+                "The Basic plan costs $9.",
+                "The Basic plan costs $29.",
+            ),
+            (
+                "On the Basic plan support answers in 24 hours.On the Pro plan, in 2 hours.",
+                "On the Pro plan support answers in 2 hours.",
+                "On the Pro plan support answers in 24 hours.",
+            ),
+        ],
+    )
+    def test_reads(self, page, right, wrong):
+        assert not rejected(page, right)
+        assert rejected(page, wrong)
+
+    @pytest.mark.parametrize(
+        "page, reply",
+        [
+            ("Warranty: 1 year. Batteries: 6 months.", "The warranty lasts 12 months."),
+            ("Standard shipping: 1 day. Express: 2 hours.", "Standard shipping takes 24 hours."),
+            ("A haircut costs $60-80. Beard: $30.", "A haircut costs up to $80."),
+            ("Support is open 24/7. The shop opens 6 days.", "Support is open 7 days a week."),
+        ],
+    )
+    def test_the_same_in_another_way(self, page, reply):
+        assert not rejected(page, reply)
+
+    @pytest.mark.parametrize("start", ["0", "x", 0.0, float("nan"), float("inf")])
+    def test_offsets_that_are_not_whole_numbers(self, start):
+        chunk = Chunk("a", "page", DELIVERY, start, None)
+        assert misplaced_figures("Standard delivery takes 12 business days.", [chunk])
+
+    def test_a_page_that_opens_with_a_name_in_bold(self):
+        page = "**Ballroom**: for 60 people. Booking fee: $200.\n**Garden**: for 25. Fee: $80."
+        assert evidence(page)[0].text.startswith("Ballroom**")
+        assert not rejected(page, "The booking fee of the garden is $80.")
+        assert rejected(page, "The booking fee of the ballroom is $80.")
+
+    def test_a_long_reply_that_repeats_itself(self):
+        reply = "Standard delivery takes 12 business days. " * 800
+        checks = GroundingChecker().check_answer(reply, evidence(DELIVERY))
+        assert len(checks) == 800 and not checks[0].supported
+
+
 class TestAnyText:
     """No text makes it fail, and none takes it long."""
 

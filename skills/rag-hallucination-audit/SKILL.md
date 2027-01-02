@@ -27,7 +27,7 @@ not been tested.
 ## Setup
 
 ```bash
-python -m pip install "ancora-rag>=0.1.3"   # use the project's virtual environment
+python -m pip install "ancora-rag>=0.1.4"   # use the project's virtual environment
 ```
 
 The knowledge base must be a directory of UTF-8 `.md`, `.markdown`, `.txt`, `.text` or
@@ -49,9 +49,9 @@ python scripts/check_answers.py --kb ./knowledge-base answers.jsonl --out result
 ```
 
 Each answer is reported as `pass`, `flag` or `unchecked`. `unchecked` means that it held no
-verifiable claim (only a question back, for example), so do not count it as verified. The script stops
-if `ancora-rag` is older than 0.1.3, because those versions let through wrong figures, such as
-"3 dias" when the source says "3. A entrega leva 5 dias".
+verifiable claim (only a question back, for example), so do not count it as verified. The script
+stops if `ancora-rag` is older than 0.1.4, because those versions let through wrong figures, such
+as the 12 days of the North region given as the standard deadline.
 Exit codes: `0` nothing flagged, `3` something flagged, `1` bad input.
 
 Transcripts often hold personal data. Keep the input and results out of version control, and
@@ -81,7 +81,11 @@ its output is a lead, not a conclusion.
 
 **Flagged answers**
 - `unsafe_numeric`: a figure is missing from the relevant source, or the source gives it for
-  something else. Usually the most serious; quote the figure in the source beside it.
+  something else. Usually the most serious; quote the figure in the source beside it. If the
+  reason says "for something else", find both lines that it quotes in the documents: a heading
+  or the title of a column may be what tells them apart. It is a false alarm if the reply only
+  uses another word for the right one ("bike" for "bicycle"). If both lines are about the same
+  thing, two documents disagree: report that, and not the answer.
 - `ungrounded`: a claim has little support. It may be invention, or a correct paraphrase in
   different words, or an answer in a different language from the knowledge base.
 - `off_topic`: true to the source, but it shares few words with the question. Either it answers
@@ -99,7 +103,9 @@ its output is a lead, not a conclusion.
 
 **Passing is not proof.** Ancora misses false claims that recombine words and figures which
 do appear in the source: on the bundled example, "O frete é grátis para toda a região Norte"
-passes although no document says so. It also trusts a source that is outdated. Read a sample of
+passes although no document says so. It does not read a "not" or the unit of a figure: "We deliver
+on Sundays" passes if the source says that they do not, and so does "5 weeks" for "5 days". It
+also trusts a source that is outdated. Read a sample of
 passing answers, starting with those that state prices, deadlines or exceptions.
 
 ## Report
