@@ -20,6 +20,7 @@ from collections import Counter
 from dataclasses import replace
 from typing import NamedTuple, Sequence
 
+from .attachment import Misplaced, misplaced_figures
 from .courtesy import bare_yes, claim_text, opens_politely
 from .numbering import bullet_lists
 from .outline import numbers_to_check, read_source
@@ -102,6 +103,43 @@ def _figure_alone(text: str) -> bool:
     return bool(extract_numbers(text)) and not subject_words(text) and not text.endswith(":")
 
 
+def _reject(misplaced: Misplaced, checks: list[ClaimCheck]) -> None:
+    """Fail the check of the claim with a figure that belongs to something else."""
+    claim, expected = misplaced.claim, misplaced.expected
+    numbers = tuple(dict.fromkeys(extract_numbers(claim.written)))
+    words = set(tokenize(claim.text))
+    reason = (
+        f'the source gives {claim.written} for something else ("{_shorten(misplaced.source.text)}");'
+        f' for this it gives {expected.written} ("{_shorten(expected.text)}")'
+    )
+
+    def fit(n: int) -> tuple[int, int]:
+        found = set(numbers).intersection(extract_numbers(checks[n].claim))
+        return len(found), len(words.intersection(tokenize(checks[n].claim)))
+
+    n = max(range(len(checks)), key=fit)
+    # "Did you know that it takes 12 days?" is no claim that was checked, unlike what
+    # comes before the "ok?" of "It takes 12 days, ok?".
+    if not fit(n)[0] or claim.text.endswith("?") and checks[n].claim not in claim.text:
+        checks.append(
+            ClaimCheck(
+                claim=claim.text,
+                supported=False,
+                support_score=0.0,
+                unsupported_numbers=numbers,
+                reason=reason,
+            )
+        )
+    elif checks[n].supported:
+        checks[n] = replace(
+            checks[n], supported=False, unsupported_numbers=numbers, reason=reason
+        )
+
+
+def _shorten(text: str, size: int = 120) -> str:
+    return text if len(text) <= size else text[: size - 1].rstrip() + "…"
+
+
 def _asked(question: str) -> list[str]:
     """What the customer asks about: not the boleto in "Paguei no boleto, qual o prazo?"."""
     sentences = [s for s in re.findall(r"[^?.!;\n]+\??", question) if claim_text(s.rstrip("?"))]
@@ -176,7 +214,13 @@ class GroundingChecker:
     deliberate default: high enough to reject invention, low enough to
     tolerate paraphrase, which is what you want from a model that is
     summarising rather than quoting.
+
+    ``match_figures`` also rejects a figure that the sources give for something
+    else: the deadline of the North region as the standard one. It is part of the
+    check of figures, so it does nothing without ``require_numeric_support``.
     """
+
+    match_figures = True
 
     def __init__(
         self,
@@ -184,6 +228,7 @@ class GroundingChecker:
         support_threshold: float = 0.55,
         hedged_threshold: float = 0.40,
         require_numeric_support: bool = True,
+        match_figures: bool = True,
         numeric_scope_threshold: float = 0.30,
         min_content_tokens: int = 2,
     ) -> None:
@@ -196,6 +241,7 @@ class GroundingChecker:
         self.support_threshold = support_threshold
         self.hedged_threshold = hedged_threshold
         self.require_numeric_support = require_numeric_support
+        self.match_figures = match_figures
         self.numeric_scope_threshold = numeric_scope_threshold
         self.min_content_tokens = min_content_tokens
 
@@ -588,6 +634,9 @@ class GroundingChecker:
                 result = self.check_claim(claim, evidence, idf, **extra)
                 checks.append(check if check and result.supported else result)
         if checks:
+            if self.require_numeric_support and self.match_figures:
+                for misplaced in misplaced_figures(answer, evidence, question):
+                    _reject(misplaced, checks)
             return tuple(checks)
         yes = bare_yes(answer)
         if len(tokenize(yes)) < max(1, self.min_content_tokens):

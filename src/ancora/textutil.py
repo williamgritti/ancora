@@ -22,6 +22,7 @@ __all__ = [
     "split_statements",
     "subject_words",
     "condition_words",
+    "plain_words",
     "measures",
     "extract_numbers",
     "canonical_number",
@@ -326,6 +327,20 @@ def subject_words(text: str, *, generic: frozenset[str] = _NAMELESS) -> list[str
     text = _WORKING_RE.sub(" ", _ASIDE_RE.sub(_open_aside, normalize(text)))
     words = tokenize(text)
     return [w for w in words if w not in generic and not _has_digit(w)]
+
+
+def plain_words(text: str, *, names: frozenset[str] = frozenset()) -> list[str]:
+    """The words that name something, those of a condition and of an aside included.
+
+    Not stemmed. ``names`` are words that count here although they are generic elsewhere.
+    """
+    text = _WORKING_RE.sub(" ", normalize(text))
+    return [
+        word
+        for word in _WORD_RE.findall(text)
+        if word in names
+        or not (word in STOPWORDS or stem(word) in _NAMELESS or _has_digit(word))
+    ]
 
 
 def condition_words(text: str) -> list[str]:

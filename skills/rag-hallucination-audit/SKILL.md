@@ -80,8 +80,8 @@ Read the source documents for every finding. The tool measures word and number o
 its output is a lead, not a conclusion.
 
 **Flagged answers**
-- `unsafe_numeric`: a figure is missing from the relevant source. Usually the most serious;
-  quote the figure in the source beside it.
+- `unsafe_numeric`: a figure is missing from the relevant source, or the source gives it for
+  something else. Usually the most serious; quote the figure in the source beside it.
 - `ungrounded`: a claim has little support. It may be invention, or a correct paraphrase in
   different words, or an answer in a different language from the knowledge base.
 - `off_topic`: true to the source, but it shares few words with the question. Either it answers
