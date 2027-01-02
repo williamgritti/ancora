@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **A figure has to belong to what the reply says.** "Standard delivery takes 12 business days"
+  passed if the page gave 5 days for standard delivery and 12 for the North region, because
+  the 12 is in the passage. Each figure is now read with what it is said of: its clause, the
+  title or question above it, the sentence before, its row and column in a table. The reply is
+  `unsafe_numeric` if another line of the passage has a figure of the same kind and fits its words
+  clearly better. `ClaimCheck.reason` quotes both lines. It works on prices, percentages,
+  times of the day, durations (also "24 hours" against "14 days"), sizes and counted things
+  ("10 users"), in Portuguese, English, Spanish and Italian. What the reply denies ("it does
+  not take 12 days") is not held against it. Most calendar dates are not compared, and it
+  does not know synonyms: see "What Ancora is not" in the README.
+- `GroundingChecker(match_figures=False)` turns the new check off.
+
 ## 0.1.3
 
 ### Changed

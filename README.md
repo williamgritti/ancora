@@ -116,12 +116,14 @@ question
           ├─ score each claim: IDF-weighted token coverage vs. each chunk
           ├─ NUMERIC GUARD: every figure must appear in a *relevant* chunk, as a fact and
           │  not as the number of a clause, step or page
+          ├─ and not as the figure of something else: the North region's 12 days are not
+          │  the standard deadline
           ├─ RELEVANCE GATE: does the answer address the question at all?
           │
           └─▶ ANSWER · ESCALATE · REFUSE
 ```
 
-Five decisions worth explaining:
+Six decisions worth explaining:
 
 **Model-free verification.** A second LLM call to check the first one shares the first
 one's failure modes and doubles your latency and cost. The gate is deterministic
@@ -133,6 +135,13 @@ weighting, a sentence built from common words scores high against any chunk.
 **Locale-aware number canonicalisation.** `R$ 1.500,00`, `$1,500.00` and `1500` all
 collapse to the same canonical form, so the guard works across pt-BR, it-IT and en-US
 without configuration. This is where naive implementations quietly break.
+
+**A figure belongs to something.** If your page says "Standard delivery: 5 business days.
+North region: 12 business days.", both figures are in the passage, and only one of them is
+the standard deadline. So each figure is read with what it is said of: its clause, the title
+or the question above it, the sentence before, its row and column in a table. A reply is
+blocked when another line of the passage has a figure of the same kind and fits the words of
+the reply clearly better. The reason quotes both lines.
 
 **Grounded is not the same as relevant.** A bot can reply with a sentence copied
 verbatim from your manual — perfectly traceable — that answers a question nobody asked.
@@ -159,6 +168,7 @@ kb = Ancora.from_directory(
         support_threshold=0.55,        # fraction of weighted claim tokens required
         hedged_threshold=0.40,         # lower bar for "geralmente...", "usually..."
         require_numeric_support=True,  # the guard. leave it on.
+        match_figures=True,            # a figure must also belong to what the reply says
     ),
     policy=Policy(
         min_retrieval_score=0.12,      # below this the KB is treated as silent
@@ -197,8 +207,9 @@ hallucinations that got through:
 
 That output is from the bundled example, and the leak is left in on purpose. The claim
 recombines vocabulary and a number that both genuinely appear in the knowledge base
-("rastreamento em até 24 horas"), which is exactly the case the numeric guard cannot
-catch. Reporting it is more useful than tuning the example until the number reads 100%.
+("rastreamento em até 24 horas"), and no document gives the opening hours, so there is
+no right figure to compare it with. Reporting it is more useful than tuning the example
+until the number reads 100%.
 
 Run it in CI: the command exits non-zero when anything leaks.
 
@@ -308,17 +319,26 @@ logs keeping the trailing digits, because masking the last characters of
   `GroundingChecker().check_answer(reply, chunks, question=question)`, which returns the check
   of each claim. `Ancora(chunks=...)` is for your own way of splitting documents: it still
   searches those chunks with BM25.
-- **Not a semantic entailment model.** It catches invention and contradiction of stated
-  facts. It will not catch a claim that recombines the source's own vocabulary and
-  figures into something false — see the leaked probe above, which is left in the example
-  output deliberately. Nothing cheap does. Nor will it reliably catch a false statement
-  joined to a true one by a comma, a colon, a dash, brackets or "and": the two are scored
-  together. A figure without a subject ("It takes 3 days") is compared with the sentence of
-  the source that best fits the statement or question it goes with. If several fit equally
-  well, any of their figures passes. If none has such a figure, others on the page count, and
-  if no page is about them, so does any page. One more word ("São 15 dias de antecedência")
-  makes it a claim of its own, which any retrieved passage that says so vouches for. A
-  sentence whose only content is one word that is not a figure ("É grátis.") is not checked.
+- **Not a semantic entailment model.** It catches invention, contradiction of stated facts and
+  many figures given for the wrong thing. It will not catch every claim that recombines the
+  source's own vocabulary and figures into something false — see the leaked probe above, which
+  is left in the example output deliberately. Nothing cheap does. Nor will it reliably catch a
+  false statement joined to a true one by a comma, a colon, a dash, brackets or "and": the two
+  are scored together. A figure without a subject ("It takes 3 days") is compared with the
+  sentence of the source that best fits the statement or question it goes with. If several fit
+  equally well, any of their figures passes. If none has such a figure, others on the page
+  count, and if no page is about them, so does any page. One more word ("São 15 dias de
+  antecedência") makes it a claim of its own, which any retrieved passage that says so vouches
+  for, unless another one fits the question better. A sentence whose only content is one word
+  that is not a figure ("É grátis.") is not checked.
+- **Not one that knows synonyms.** A figure is matched to its subject by the words alone. It
+  takes another figure of the same kind in the retrieved passages, and words that tell the two
+  apart. So a figure of something else can still pass if the page says "bicycle" and the reply
+  "bike", if the line with the right figure was not retrieved, or if nothing but the order of
+  the page tells which is which. So can most calendar dates, a figure written as a word ("two
+  days") and one of the same thing in another role, such as the deposit given as the price. In
+  the other direction, a right reply in words closer to another line of the page may be handed
+  off. `match_figures=False` turns this check off and keeps the numeric guard.
 - **Not a reader of layouts.** In your documents, the number of a section, item, clause, step
   or page does not back a figure such as "3 days" if it is written in a usual way: "3. Delivery",
   "3 - Delivery", "Art. 3º", "Step 3:", "Page 3". In other ways it still does: "3-Delivery", a
