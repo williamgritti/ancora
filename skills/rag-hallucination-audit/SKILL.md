@@ -27,7 +27,7 @@ not been tested.
 ## Setup
 
 ```bash
-python -m pip install "ancora-rag>=0.1.2"   # use the project's virtual environment
+python -m pip install "ancora-rag>=0.1.3"   # use the project's virtual environment
 ```
 
 The knowledge base must be a directory of UTF-8 `.md`, `.markdown`, `.txt`, `.text` or
@@ -49,9 +49,9 @@ python scripts/check_answers.py --kb ./knowledge-base answers.jsonl --out result
 ```
 
 Each answer is reported as `pass`, `flag` or `unchecked`. `unchecked` means that it held no
-verifiable claim (a greeting, a question), so do not count it as verified. The script stops
-if `ancora-rag` is older than 0.1.2, because those versions let through a wrong figure after
-a greeting, beside an emoji or in a sentence of its own ("São 3 dias úteis.").
+verifiable claim (only a question back, for example), so do not count it as verified. The script stops
+if `ancora-rag` is older than 0.1.3, because those versions let through wrong figures, such as
+"3 dias" when the source says "3. A entrega leva 5 dias".
 Exit codes: `0` nothing flagged, `3` something flagged, `1` bad input.
 
 Transcripts often hold personal data. Keep the input and results out of version control, and
@@ -86,7 +86,9 @@ its output is a lead, not a conclusion.
   different words, or an answer in a different language from the knowledge base.
 - `off_topic`: true to the source, but it shares few words with the question. Either it answers
   something else, or it is a correct short reply ("Up to 6 instalments" to "How can I pay?").
-- `no_evidence`: nothing relevant was retrieved. Check whether the documents have a gap.
+- `no_evidence`: nothing relevant was retrieved. Check whether the documents have a gap. A
+  reply to a greeting ("Oi") lands here too, because the documents do not mention it. That is a
+  false alarm.
 - An honest "I don't have that information" can be flagged too. That is correct bot behaviour.
 
 **Probe leaks**

@@ -7,7 +7,6 @@ whole pipeline be tested without a network call or an API key.
 
 from __future__ import annotations
 
-import re
 from typing import Protocol, Sequence, runtime_checkable
 
 __all__ = [
@@ -18,8 +17,6 @@ __all__ = [
     "AnthropicProvider",
     "build_prompt",
 ]
-
-_BLOCK_MARKER_RE = re.compile(r"(?:^|\n)\[\d+\]\s*")
 
 DEFAULT_SYSTEM_PROMPT = (
     "You answer strictly from the CONTEXT below. "
@@ -71,8 +68,8 @@ class ScriptedProvider:
 class EchoProvider:
     """Returns the highest-ranked context block verbatim.
 
-    Useful as a zero-cost baseline: it is grounded by construction, so any
-    failure of the gate against it is a bug in the gate.
+    Useful as a zero-cost baseline: its text comes straight from the sources, so
+    the gate should deliver it whenever it answers the question.
 
     Leading markdown headings are dropped. A heading is a topic label, not an
     answer, and echoing "# Entregas e Frete" at a customer who asked about
@@ -88,18 +85,21 @@ class EchoProvider:
 
     def complete(self, prompt: str, *, system: str = "") -> str:
         body = prompt.split("CONTEXT:", 1)[-1].split("QUESTION:", 1)[0].strip()
-        # Split on the "[n]" markers, not on blank lines: a chunk's own text
-        # contains blank lines, so splitting on those returns whatever comes
-        # before the first one — typically a markdown heading, not a fact.
-        blocks = _BLOCK_MARKER_RE.split(body)
-        first = next((b.strip() for b in blocks if b.strip()), "")
-        return self._strip_leading_headings(first)
+        # Up to the marker of the next block, not to a blank line or to any "[1]":
+        # a chunk's own text may have blank lines after a heading, and footnotes.
+        first = body.removeprefix("[1]").split("\n\n[2] ", 1)[0]
+        return self._strip_leading_headings(first.strip())
 
 
 class OpenAIProvider:
-    """Adapter for the ``openai`` SDK. Imported lazily."""
+    """Adapter for the ``openai`` SDK. Imported lazily.
 
-    def __init__(self, model: str = "gpt-4o-mini", client: object | None = None, **kwargs: object) -> None:
+    Other keyword arguments go to the API with every call, as in
+    ``OpenAIProvider(reasoning_effort="low")``. No ``temperature`` is sent unless you
+    give one, because models that reason reject it.
+    """
+
+    def __init__(self, model: str = "gpt-6-luna", client: object | None = None, **kwargs: object) -> None:
         self.model = model
         self.kwargs = kwargs
         if client is None:
@@ -119,17 +119,24 @@ class OpenAIProvider:
                 {"role": "system", "content": system or DEFAULT_SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
-            temperature=self.kwargs.get("temperature", 0.0),
+            **self.kwargs,
         )
         return (response.choices[0].message.content or "").strip()
 
 
 class AnthropicProvider:
-    """Adapter for the ``anthropic`` SDK. Imported lazily."""
+    """Adapter for the ``anthropic`` SDK. Imported lazily.
 
-    def __init__(self, model: str = "claude-sonnet-4-20250514", client: object | None = None, **kwargs: object) -> None:
+    Other keyword arguments go to the API with every call, as in
+    ``AnthropicProvider(output_config={"effort": "low"})``. No ``temperature`` is sent
+    unless you give one, because current models and SDKs reject it. ``max_tokens`` covers
+    the model's thinking too, so a low value can leave no room for the answer. Above
+    about 21,000, the SDK asks for a ``timeout`` as well.
+    """
+
+    def __init__(self, model: str = "claude-sonnet-5-6", client: object | None = None, **kwargs: object) -> None:
         self.model = model
-        self.kwargs = kwargs
+        self.kwargs = {"max_tokens": 16000, **kwargs}
         if client is None:
             try:
                 import anthropic  # type: ignore[import-not-found]
@@ -143,10 +150,9 @@ class AnthropicProvider:
     def complete(self, prompt: str, *, system: str = "") -> str:
         response = self.client.messages.create(  # type: ignore[attr-defined]
             model=self.model,
-            max_tokens=int(self.kwargs.get("max_tokens", 1024)),
-            temperature=float(self.kwargs.get("temperature", 0.0)),
             system=system or DEFAULT_SYSTEM_PROMPT,
             messages=[{"role": "user", "content": prompt}],
+            **self.kwargs,
         )
         parts = [b.text for b in response.content if getattr(b, "type", "") == "text"]
         return "".join(parts).strip()

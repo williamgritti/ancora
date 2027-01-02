@@ -80,13 +80,17 @@ else:
     handoff_to_human(answer.draft)     # the operator sees what the model wanted to say
 ```
 
+`AnthropicProvider` and `OpenAIProvider` take a `model`. Name one in production, because
+providers retire models and the defaults change with them. Any other keyword argument goes to
+the API with every call, as in `OpenAIProvider(reasoning_effort="low")`.
+
 The `draft` is deliberately preserved on rejection. Your human agent should see the
 blocked answer — often it is 90% right and they only need to correct the figure.
 
 ### Without any LLM at all
 
-`EchoProvider` returns the top-ranked chunk verbatim. It is grounded by construction,
-which makes it useful as a baseline and as a zero-cost fallback:
+`EchoProvider` returns the top-ranked chunk without the headings above its text. Every word
+comes from your documents, which makes it useful as a baseline and as a zero-cost fallback:
 
 ```python
 from ancora import Ancora, EchoProvider
@@ -117,7 +121,7 @@ question
           └─▶ ANSWER · ESCALATE · REFUSE
 ```
 
-Four decisions worth explaining:
+Five decisions worth explaining:
 
 **Model-free verification.** A second LLM call to check the first one shares the first
 one's failure modes and doubles your latency and cost. The gate is deterministic
@@ -141,8 +145,8 @@ every answer look relevant.
 **BM25, not a vector database.** For a knowledge base the size a support bot actually
 has, lexical retrieval is competitive, inspectable, and does not silently degrade when an
 embedding endpoint is down. A dense `Embedder` hook is available and *blends* with BM25
-rather than replacing it, so a dense model cannot drag in a chunk that shares no
-vocabulary with the question.
+rather than replacing it: by default it gives 35% of the score, so words shared with the
+question still weigh more.
 
 ## Tuning the gate
 
@@ -238,7 +242,7 @@ ancora audit --kb ./kb --provider anthropic questions.txt --out audit.jsonl
 `ancora audit` prints the number that matters in a sales conversation:
 
 ```
-40 questions | 31 answered | 9 blocked (23% would have been an unverified reply)
+40 questions | 31 answered | 9 blocked (22% would have been an unverified reply)
 ```
 
 ## Use it from an AI agent
@@ -299,8 +303,11 @@ logs keeping the trailing digits, because masking the last characters of
 
 ## What Ancora is not
 
-- **Not a retrieval framework.** It ships a competent BM25 so it works standalone, but if
-  you already have retrieval, pass your own chunks to `Ancora(chunks=...)`.
+- **Not a retrieval framework.** It ships a competent BM25 so it works standalone. If you
+  already have retrieval, wrap the passages it found in `ancora.Chunk` and call
+  `GroundingChecker().check_answer(reply, chunks, question=question)`, which returns the check
+  of each claim. `Ancora(chunks=...)` is for your own way of splitting documents: it still
+  searches those chunks with BM25.
 - **Not a semantic entailment model.** It catches invention and contradiction of stated
   facts. It will not catch a claim that recombines the source's own vocabulary and
   figures into something false — see the leaked probe above, which is left in the example
@@ -330,6 +337,8 @@ logs keeping the trailing digits, because masking the last characters of
   needless handoff. So may a customer name in lowercase ("Oi, maria silva!") and the part of a
   closing question before its last comma. Text inside a question, a condition that opens
   one, and a claim run into a thank-you with no punctuation or figure are not checked.
+  A customer message that shares no word with your documents, such as "Oi", is handed off
+  whatever the reply is, so answer greetings before you call `ask()`.
 - **Not a jailbreak or prompt-injection defence.** Different problem, different layer.
 
 Being explicit about the boundary is the point. A guardrail that overstates its coverage

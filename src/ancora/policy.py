@@ -69,8 +69,9 @@ def decide(
     """
     normalized_draft = (draft or "").strip().lower()
 
-    # The model declining is a success, not a failure: it recognised the gap.
-    if any(marker in normalized_draft for marker in INSUFFICIENT_MARKERS):
+    # The model declining is a success, not a failure: it recognised the gap. It may also
+    # return no text, and an empty message must not reach the customer.
+    if not normalized_draft or any(marker in normalized_draft for marker in INSUFFICIENT_MARKERS):
         action = Action.ESCALATE if policy.escalate_to_human else Action.REFUSE
         return action, Verdict.NO_EVIDENCE, 0.0
 

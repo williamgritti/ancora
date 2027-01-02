@@ -36,6 +36,26 @@ class TestGeneration:
         faithful = {p.candidate for p in probes if p.kind == "faithful"}
         assert all(p.candidate not in faithful for p in numeric)
 
+    def test_number_of_a_clause_is_not_a_figure_to_change(self):
+        text = "Cláusula 2 - A troca é gratuita.\nCláusula 3 - A entrega leva 3 dias úteis."
+        chunks = Ancora.from_texts({"termos": text}).retriever.chunks
+        for seed in range(20):
+            probes = generate_probes(chunks, seed=seed)
+            altered = [p.candidate for p in probes if p.kind == "numeric"]
+            assert altered
+            assert all("3 dias" not in candidate for candidate in altered)
+
+    def test_figure_that_the_gate_does_not_read_is_changed_too(self):
+        # Leaving it out would hide a leak.
+        chunks = Ancora.from_texts({"a": "A loja abre às 8h30 de segunda a sexta."}).retriever.chunks
+        altered = {
+            p.candidate
+            for seed in range(20)
+            for p in generate_probes(chunks, seed=seed)
+            if p.kind == "numeric"
+        }
+        assert any("8h30" not in candidate and " 8h" in candidate for candidate in altered)
+
     def test_faq_questions_are_not_facts(self):
         kb = Ancora.from_texts(
             {"faq": "Comprei há 7 dias, ainda posso trocar?\nTrocas em até 7 dias corridos."}
