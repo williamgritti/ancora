@@ -30,6 +30,7 @@ from .textutil import (
     subject_words,
     tokenize,
 )
+from .questions import topic_share
 from .types import ClaimCheck, Chunk
 
 __all__ = ["GroundingChecker", "is_checkable_claim"]
@@ -477,12 +478,17 @@ class GroundingChecker:
         haystack: it was retrieved for this question, so it covers the
         question by construction and would make every answer look relevant.
         ``evidence`` is used only to weight terms by rarity.
+
+        In a short question most words may only ask, so an answer with more
+        than half of its topic counts as relevant too. That says less than the
+        same share of every word, so it scores half of it.
         """
         question_tokens = self._lexical_tokens(tokenize(question))
         if not question_tokens:
             return 1.0
         idf = self._idf(evidence) if evidence else {}
-        return self._coverage(question_tokens, set(tokenize(answer)), idf)
+        score = self._coverage(question_tokens, set(tokenize(answer)), idf)
+        return max(score, topic_share(question, answer) / 2)
 
     def check_answer(
         self, answer: str, evidence: Sequence[Chunk], *, question: str = ""
