@@ -7,7 +7,8 @@ import pytest
 
 from ancora.chunking import chunk_documents
 from ancora.grounding import GroundingChecker, is_checkable_claim
-from ancora.types import ClaimCheck, Document
+from ancora.textutil import tokenize
+from ancora.types import Chunk, ClaimCheck, Document
 
 KB_TEXT = (
     "O prazo de entrega padrao e de 5 dias uteis para todo o Brasil. "
@@ -118,6 +119,25 @@ class TestLexicalSupport:
     def test_supporting_chunk_ids_recorded(self, checker, evidence):
         check = checker.check_claim("O frete custa R$ 24,90.", evidence)
         assert check.supporting_chunk_ids
+
+
+class TestRelevance:
+    def test_words_that_only_ask_do_not_hide_the_topic(self, checker):
+        reply = "Standard delivery takes 5 business days."
+        evidence = [Chunk(id="a#0", doc_id="a", text=reply, start=0, end=len(reply))]
+        assert checker.relevance("How long does delivery take?", reply, evidence) == 0.5
+        for topic in ("express delivery", "delivery to Norway", "a refund"):
+            assert checker.relevance(f"How long does {topic} take?", reply, evidence) < 0.25
+
+    def test_the_topic_never_lowers_the_score(self, checker):
+        assert checker.relevance("What is the delivery time?", "Delivery time: 5 days.", []) > 0.6
+
+    @pytest.mark.parametrize("question", ["A entrega leva quanto tempo?", "Inclui know-how?"])
+    def test_other_languages_are_scored_by_every_word(self, checker, evidence, question):
+        reply = "A entrega inclui seguro."
+        words, said = tokenize(question), set(tokenize(reply))
+        score = checker.relevance(question, reply, evidence)
+        assert score == checker._coverage(words, said, checker._idf(evidence))
 
 
 class TestClaimFiltering:

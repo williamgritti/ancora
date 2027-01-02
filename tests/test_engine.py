@@ -70,6 +70,60 @@ class TestRejection:
             answer = kb.ask("How much is the Pro plan?", provider=ScriptedProvider([reply]))
             assert not answer.is_answerable
 
+    @pytest.mark.parametrize("layout", ["one fact", "one page", "pages", "questions"])
+    @pytest.mark.parametrize(
+        "question",
+        [
+            "How long does delivery take?",
+            "how long does delivery take",
+            "How long does delivery last?",
+            "How long can delivery take?",
+            "How long is delivery going to take?",
+            "Hi, how long does delivery usually take?",
+        ],
+    )
+    def test_a_short_question_in_english_gets_its_answer(self, question, layout):
+        facts = {
+            "delivery": "Standard delivery takes 5 business days.",
+            "refund": "Refunds take 10 business days after delivery of the item.",
+            "repair": "A repair takes 3 weeks. Delivery of the item is included.",
+        }
+        asked = "How long does {} take? {}"
+        shop = Ancora.from_texts(
+            {
+                "one fact": {"delivery": facts["delivery"]},
+                "one page": {"info": "\n".join(facts.values())},
+                "pages": facts,
+                "questions": {key: asked.format(key, fact) for key, fact in facts.items()},
+            }[layout]
+        )
+        answer = shop.ask(question, provider=ScriptedProvider([facts["delivery"]]))
+        assert answer.verdict is Verdict.GROUNDED
+
+    @pytest.mark.parametrize(
+        ("question", "reply"),
+        [
+            ("How long does delivery take?", "Refunds take 10 business days."),
+            ("How long will delivery take?", "Repairs take 3 weeks."),
+            ("How long does a repair take?", "Repairs cost 80 dollars."),
+            ("How much does delivery cost?", "Repairs cost 80 dollars."),
+            ("How much does a repair cost?", "Repairs take 3 weeks."),
+            ("How much will the repairs cost?", "A gift box costs 4 dollars."),
+            ("How long does the exchange of a gift box take?", "Refunds take 10 business days."),
+        ],
+    )
+    def test_the_answer_to_another_short_question_is_off_topic(self, question, reply):
+        shop = Ancora.from_texts(
+            {
+                "delivery": "Delivery takes 5 business days.",
+                "refunds": "Refunds take 10 business days.",
+                "repairs": "Repairs take 3 weeks. Repairs cost 80 dollars.",
+                "gifts": "A gift box costs 4 dollars. The exchange of a gift box is free.",
+            }
+        )
+        answer = shop.ask(question, provider=ScriptedProvider([reply]))
+        assert answer.verdict is Verdict.OFF_TOPIC
+
     def test_a_checker_that_does_not_take_the_question_still_works(self):
         class Older(GroundingChecker):
             def check_answer(self, answer, evidence):

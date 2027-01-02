@@ -38,6 +38,18 @@
 
   In "1. Entrega" and "**1. Entrega**" the number was never checked, and now it is only
   after a line that says to type it.
+- **A short question in English got its own answer blocked as off topic.** In "How long does
+  delivery take?" only one word is about the topic, so "Standard delivery takes 5 business
+  days" shared too little with it. With the default `min_relevance`, a reply is now on topic
+  too if it has more than half of the words left after those that only ask ("how long",
+  "does", "take"). It needs a time for "how long", a price for "how much is", and any number
+  in the question, as in "the A2 course". Questions without an English question word are
+  scored as before.
+
+  No reply that was delivered is now blocked. But two kinds of wrong reply that these
+  questions used to block by accident can pass: a true sentence about the same thing that
+  does not answer ("Express delivery takes 2 business days" for the question above), and a
+  wrong figure that the number check misses because another sentence on the page has it.
 
 ## 0.1.2
 
