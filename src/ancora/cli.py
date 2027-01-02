@@ -20,7 +20,7 @@ from pathlib import Path
 from . import __version__
 from .engine import Ancora
 from .policy import Policy
-from .providers import EchoProvider, Provider
+from .providers import AnthropicProvider, EchoProvider, OpenAIProvider, Provider
 from .types import Action
 
 
@@ -28,15 +28,19 @@ def _load_provider(name: str, model: str | None) -> Provider:
     key = (name or "echo").lower()
     if key == "echo":
         return EchoProvider()
-    if key == "openai":
-        from .providers import OpenAIProvider
+    adapter = {"openai": OpenAIProvider, "anthropic": AnthropicProvider}.get(key)
+    if adapter is None:
+        raise SystemExit(f"unknown provider: {name} (expected echo, openai or anthropic)")
+    try:
+        return adapter(model=model) if model else adapter()
+    except ImportError as exc:  # it says what to install
+        raise SystemExit(f"error: {exc}") from exc
 
-        return OpenAIProvider(model=model or "gpt-4o-mini")
-    if key == "anthropic":
-        from .providers import AnthropicProvider
 
-        return AnthropicProvider(model=model or "claude-sonnet-4-20250514")
-    raise SystemExit(f"unknown provider: {name} (expected echo, openai or anthropic)")
+def _print_json(record: object) -> None:
+    """Print a record with nothing lost, whatever characters the output takes."""
+    encoding = (getattr(sys.stdout, "encoding", None) or "utf-8").lower().replace("-", "")
+    print(json.dumps(record, ensure_ascii=encoding != "utf8", indent=2))
 
 
 def _build(args: argparse.Namespace) -> Ancora:
@@ -52,7 +56,7 @@ def _cmd_ask(args: argparse.Namespace) -> int:
     answer = engine.ask(args.question, provider=_load_provider(args.provider, args.model))
 
     if args.json:
-        print(json.dumps(answer.to_dict(), ensure_ascii=False, indent=2))
+        _print_json(answer.to_dict())
         return 0 if answer.is_answerable else 2
 
     icon = {Action.ANSWER: "✓", Action.ESCALATE: "→", Action.REFUSE: "✗"}[answer.action]
@@ -152,17 +156,15 @@ def _cmd_probe(args: argparse.Namespace) -> int:
         print(f"\naudit report written to {args.report}")
 
     if args.json:
-        print(json.dumps(
+        _print_json(
             {
                 "total": report.total,
                 "accuracy": round(report.accuracy, 4),
                 "by_kind": {k: {"correct": c, "total": t} for k, (c, t) in report.by_kind.items()},
                 "false_deliveries": [p.candidate for p in report.false_deliveries],
                 "false_blocks": [p.candidate for p in report.false_blocks],
-            },
-            ensure_ascii=False,
-            indent=2,
-        ))
+            }
+        )
 
     return 0 if not report.false_deliveries else 3
 
@@ -227,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
     packs.set_defaults(func=_cmd_packs)
 
     args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):  # redirected on Windows, it may not take "✓"
+        sys.stdout.reconfigure(errors="replace")
     try:
         return int(args.func(args))
     except (ValueError, NotADirectoryError, FileNotFoundError) as exc:

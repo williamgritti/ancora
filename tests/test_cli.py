@@ -1,4 +1,6 @@
+import io
 import json
+import sys
 
 import pytest
 
@@ -34,6 +36,23 @@ class TestAsk:
     def test_missing_kb_reports_error(self, capsys):
         assert main(["ask", "--kb", "/nonexistent/path", "x?"]) == 1
         assert "error" in capsys.readouterr().err
+
+    def test_output_that_cannot_take_every_character(self, kb_dir, monkeypatch):
+        # Redirected on Windows: cp1252 has no "✓".
+        output = io.BytesIO()
+        monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(output, encoding="cp1252"))
+        assert main(["ask", "--kb", kb_dir, "quanto custa o frete?"]) == 0
+        sys.stdout.flush()
+        assert b"? [answer/grounded]" in output.getvalue()
+
+    def test_record_loses_nothing_in_such_an_output(self, tmp_path, monkeypatch):
+        text = "O frete custa R$ 24,90 → fale com a loja ✓"
+        (tmp_path / "faq.md").write_text(text, encoding="utf-8")
+        output = io.BytesIO()
+        monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(output, encoding="cp1252"))
+        main(["ask", "--kb", str(tmp_path), "--json", "quanto custa o frete?"])
+        sys.stdout.flush()
+        assert json.loads(output.getvalue().decode("cp1252"))["text"] == text
 
     def test_unknown_provider_rejected(self, kb_dir):
         with pytest.raises(SystemExit):

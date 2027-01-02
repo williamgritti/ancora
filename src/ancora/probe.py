@@ -22,6 +22,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Iterable, Sequence
 
 from .grounding import is_checkable_claim
+from .outline import numbers_to_check, read_source
 from .textutil import extract_numbers, split_sentences, tokenize
 from .types import Action, Chunk
 
@@ -92,12 +93,26 @@ class ProbeReport:
         return "\n".join(lines)
 
 
-def _perturb_number(text: str, rng: random.Random) -> str | None:
-    """Change exactly one figure in ``text`` to a different plausible one."""
-    matches = list(_NUMBER_TOKEN_RE.finditer(text))
-    if not matches:
-        return None
-    match = rng.choice(matches)
+def _perturb_number(text: str, rng: random.Random, source: str = "") -> str | None:
+    """Change exactly one figure in ``text`` to a different plausible one.
+
+    The number of a part of ``source``, as in "Clause 3", is not a figure.
+    """
+    options = [_change(text, match) for match in _NUMBER_TOKEN_RE.finditer(text)]
+    options = [option for option in options if not option or _is_wrong(option, text, source)]
+    return rng.choice(options) if options else None
+
+
+def _is_wrong(altered: str, text: str, source: str) -> bool:
+    """Whether a figure changed, and not just the clause: "Clause 2: ..." for "Clause 3: ..."."""
+    if extract_numbers(altered) == extract_numbers(text):
+        return True  # as in "8h18" for "8h30", whose minutes the gate does not read
+    sources = [read_source(source)]
+    return numbers_to_check(altered, sources) != numbers_to_check(text, sources)
+
+
+def _change(text: str, match: re.Match[str]) -> str | None:
+    """Put a believable wrong number in the place of one."""
     raw = match.group(0)
     try:
         value = Decimal(raw.replace(".", "").replace(",", "."))
@@ -162,7 +177,7 @@ def generate_probes(
             )
 
             if extract_numbers(sentence):
-                altered = _perturb_number(sentence, rng)
+                altered = _perturb_number(sentence, rng, chunk.text)
                 if altered and altered != sentence:
                     probes.append(
                         Probe(

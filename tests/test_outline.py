@@ -383,6 +383,21 @@ def test_quantity_has_to_be_a_fact(claim, numbers):
     assert numbers_to_check(claim, [read_source(PARTS)]) == numbers
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Promoções de setembro\n1 - Pix\n2 - Boleto",
+        "Setembro\n7 - Independência\n\nComo comprar\n1 - Escolha\n2 - Pague",
+        "5 - Entregas\nTodo o país.\n\n6 - Feriados\n\nSetembro\n7 - Independência",
+    ],
+)
+def test_days_of_a_month_and_parts_together(text):
+    days = {"7"} & set(extract_numbers(text))
+    source = read_source(text)
+    assert source.facts == days
+    assert source.parts == set(extract_numbers(text)) - days
+
+
 def test_without_parts_every_number_is_checked():
     assert numbers_to_check("São 3 etapas, item 2.", [read_source("A entrega é rápida.")]) == [
         "3",
@@ -403,6 +418,14 @@ def test_without_parts_every_number_is_checked():
         ("No telefone, tecle:\n1. Vendas\n2. Suporte", {"1", "2"}),
         ("1. Vendas\n2. Suporte\n9. Cancelamento", {"1", "2", "9"}),
         ("24 - Véspera de Natal\n25 - Natal", {"24", "25"}),
+        ("Abril\n21 - Tiradentes\n\nSetembro\n7 - Independência do Brasil", {"21", "7"}),
+        ("## Novembro de 2027\n2 - Finados\n\n15 - República", {"2027", "2", "15"}),
+        ("**July**\n4 - Independence Day", {"4"}),
+        ("_Setembro_\n7 - Independência", {"7"}),
+        ("Setembro\n7 - Independência\nNão abrimos.\n\n15 - Festa\nDe graça.", {"7", "15"}),
+        ("Janeiro\n1 - feriado nacional\n2 - ponto facultativo", {"1", "2"}),
+        ("December 24: closes at noon\nDecember 25: closed", {"24", "25"}),
+        ("Leve 2: R$ 50,00\nLeve 3: R$ 70,00", {"2", "50", "3", "70"}),
         ("1 Hora\n2 Horas\n3 Horas", {"1", "2", "3"}),
         ("Plano\n1\nPro\n2\nMax\n3", {"1", "2", "3"}),
         ("Pacote 10: R$ 5\nPacote 20: R$ 9", {"10", "20", "5", "9"}),

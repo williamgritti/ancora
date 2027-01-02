@@ -6,8 +6,8 @@ both competitive and auditable, and it never silently degrades because an
 embedding endpoint is down.
 
 An ``Embedder`` hook is provided for callers who do want dense retrieval;
-scores are then blended, not replaced, so a dense model cannot drag in a
-chunk that shares no vocabulary with the question.
+scores are then blended, not replaced, so words shared with the question
+still weigh more than a dense match.
 """
 
 from __future__ import annotations

@@ -1,15 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 ### Changed
+- `AnthropicProvider` and `OpenAIProvider` have new default models. They send a `temperature`
+  only if you give one: it used to be 0, which these models reject. Any other keyword argument
+  now goes to the API with every call. Before, all but Anthropic's `max_tokens` were ignored.
+  That limit is now 16,000 by default, and not 1,024, because the model's thinking counts too.
 - `ClaimCheck.claim` may differ from the text of the reply when it comes from a numbered
   list: a number that was left out of the check is not in it, one that was checked is
-  written "3: Cancelamento", and an item inside a line is a claim of its own. The reply
-  itself is delivered unchanged.
+  written "3: Cancelamento", and an item inside a line is a claim of its own. So are the
+  words before the first item, which may now be handed off for lack of support ("As formas de
+  pagamento aceitas são: 1) Pix; 2) boleto"). The reply itself is delivered unchanged.
+- `ClaimCheck.reason` may say "numbers that count the parts of a source and are not facts in
+  it: 3". A reply that has such a number and little support is now `unsafe_numeric` instead of
+  `ungrounded`.
 - A line with only a figure ("3") is checked. It used to pass as the number of an item.
 
 ### Fixed
+- **`AnthropicProvider` failed on every call.** Its default model was retired in June 2026, and
+  current versions of the SDK do not take the `temperature` that it always sent. The default
+  model of `OpenAIProvider` shuts down on 14 January 2027.
+- **An empty reply was delivered as `grounded`.** A model that returns no text, because it
+  declined or ran out of tokens, now causes a handoff with the verdict `no_evidence`.
+- **A wrong figure in italics passed.** A number right after an underscore was not read, so
+  "_3 dias úteis_", which is how WhatsApp marks italics, was never compared with the source.
+  Figures in italics in your documents are now read too.
 - **The number of a clause, step or page backed a wrong figure.** If the documents say "3. A
   entrega leva 5 dias úteis", the reply "A entrega leva 3 dias úteis" passed, because there
   is a 3 in the passage. The numbers that count the parts of a document are no longer facts:
@@ -21,15 +37,23 @@
 
   The keys of a menu after "tecle:", dates such as "12/05" and "12 DE MAIO", phone numbers,
   footnotes such as "[3]" and the cells of a Markdown table are facts as before. So is any
-  other number that is not written like that of a part. This only makes the check stricter:
-  it delivers no reply that was blocked before. Expect a handoff when a right reply gives a
-  number that the documents only have as the number of a part ("temos 4 lojas", for 3 in one
-  city and 1 in another).
+  other number that is not written like that of a part, such as the 7 of "7 - Independência"
+  under a line that only says "Setembro", the 25 of "December 25: closed" and the 3 of
+  "Leve 3: R$ 70,00". This only makes the check stricter: it delivers no reply that was
+  blocked before. Expect a handoff when a right reply
+  - gives a number that the documents only have as the number of a part ("temos 4 lojas", for
+    stores 1 to 3 under "Porto Alegre:" and 4 under "Canoas:", or "dia 5 de maio" for
+    "5 - Reunião" under "Agenda de maio");
+  - numbers the steps of a numbered document in a way that is not listed below: "1º Acesse",
+    "1 Acesse", "#1", "[1]" or a column of a table;
+  - says "o lanche 9" when the list takes more than one chunk, about 700 characters, and the
+    search does not find the one with its title.
 - **The numbers of a list were checked as facts.** A correct reply was blocked when it
   numbered its items in most of the ways that models do: "1. **Entrega:** ...", "1) ...",
-  "**1.** ...", "1️⃣ ...", "1 - ...", "Passo 1: ...". A number that opens an item and
-  counts 1, 2, 3... is now left out of the check, and the item is judged as if it had a
-  "-" in its place. The number is still checked when
+  "**1.** ...", "1️⃣ ...", "1 - ..." at the start of a line, "Passo 1: ...". A number that
+  opens an item and counts 1, 2, 3... is now left out of the check, and the item is judged as
+  if it had a "-" in its place. So an item of one word, such as "3) Cheque", is not checked, as
+  "- Cheque" never was. The number is still checked when
   - after "1 - " or "1️⃣ " comes another figure, a price or a word in lowercase ("3 - 5
     dias úteis", "2 - camas de solteiro");
   - the sources number everything in the list, as a phone menu or a list of floors does,
@@ -42,14 +66,19 @@
   delivery take?" only one word is about the topic, so "Standard delivery takes 5 business
   days" shared too little with it. With the default `min_relevance`, a reply is now on topic
   too if it has more than half of the words left after those that only ask ("how long",
-  "does", "take"). It needs a time for "how long", a price for "how much is", and any number
-  in the question, as in "the A2 course". Questions without an English question word are
-  scored as before.
+  "does", "take"). To pass this way, it needs a time for "how long", a price for "how much
+  is", and any number in the question, as in "the A2 course". Questions without an English
+  question word are scored as before.
 
   No reply that was delivered is now blocked. But two kinds of wrong reply that these
   questions used to block by accident can pass: a true sentence about the same thing that
   does not answer ("Express delivery takes 2 business days" for the question above), and a
   wrong figure that the number check misses because another sentence on the page has it.
+- `ancora probe` no longer changes the number of a clause or step and counts it as a leak.
+- `EchoProvider` no longer stops at a footnote such as "[1]" that opens a line.
+- `ancora` no longer stops with an error when its output cannot take a character such as "✓",
+  as when it is redirected on Windows. When an SDK is missing, it says what to install
+  instead of printing a traceback.
 
 ## 0.1.2
 

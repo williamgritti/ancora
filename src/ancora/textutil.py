@@ -59,7 +59,7 @@ _ABBREVIATIONS = {
 # Matches: 1.500,00  1,500.00  R$ 250  30%  5  0.75  12h
 NUMBER_RE = re.compile(
     r"""
-    (?<![\w])                       # not mid-word
+    (?<![^\W_])                       # not mid-word
     (?:R\$\s*|US\$\s*|\$\s*|€\s*)?  # optional currency prefix
     (\d{1,3}(?:[.\s]\d{3})+(?:,\d+)?   # 1.500.000,25  (pt-BR / it)
      |\d{1,3}(?:,\d{3})+(?:\.\d+)?     # 1,500,000.25  (en)

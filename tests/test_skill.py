@@ -1,9 +1,11 @@
 """The agent skill ships outside the package, so nothing else exercises it."""
 
 import importlib.util
+import io
 import json
 import re
 import runpy
+import sys
 from pathlib import Path
 
 import pytest
@@ -48,6 +50,15 @@ def test_classifies_pass_flag_and_unchecked(check_answers, tmp_path, capsys):
     assert "1 pass | 1 flagged | 1 unchecked" in capsys.readouterr().out
 
 
+def test_output_that_cannot_take_every_character(check_answers, tmp_path, monkeypatch):
+    output = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(output, encoding="cp1252"))
+    row = {"question": "Qual o prazo de entrega?", "answer": "O prazo é de 3 dias úteis 🚚"}
+    assert check_answers.main(["--kb", KB, write(tmp_path, row)]) == 3
+    sys.stdout.flush()
+    assert "3 dias úteis ?".encode("cp1252") in output.getvalue()
+
+
 def test_clean_run_exits_zero(check_answers, tmp_path):
     row = {"question": "Quanto custa o frete?", "answer": "O frete custa R$ 24,90."}
     assert check_answers.main(["--kb", KB, write(tmp_path, row)]) == 0
@@ -69,7 +80,7 @@ def test_skill_metadata_and_pack_list_match_the_package():
     assert re.findall(r"`(\w+)`", listed) == available_packs()
 
 
-@pytest.mark.parametrize("version", ["0.1.0", "0.1.1"])
+@pytest.mark.parametrize("version", ["0.1.0", "0.1.1", "0.1.2"])
 def test_refuses_versions_that_miss_wrong_figures(monkeypatch, version):
     monkeypatch.setattr(ancora, "__version__", version)
     script = SKILL / "scripts" / "check_answers.py"

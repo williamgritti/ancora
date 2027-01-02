@@ -75,11 +75,17 @@ _MONTHS = frozenset(
     " january february march april may june july august september october november december"
     " jan fev mar abr mai jun jul ago set out nov dez ene feb apr aug sep sept oct dec dic".split()
 )
+# "Setembro", "## Setembro de 2027": the numbers below are its days.
+_MONTH_TITLE_RE = re.compile(
+    rf"[\W_]*(?:{'|'.join(sorted(_MONTHS))})(?:\W+(?:(?:de|di|of)\W+)?\d{{4}})?[\W_]*"
+)
 _COUNTABLE = frozenset(("parcelas", "vezes", "unidades"))  # "12 PARCELAS SEM JUROS"
 _TABLE_RE = re.compile(r"^[ :-]*---[ :-]*\|", re.MULTILINE)  # has its "|" between the cells only
 _TEXT_BELOW_RE = re.compile(r"\s*[^\s\d]")  # unlike "3 QUARTOS" above "2 VAGAS"
 _LINE_RE = re.compile(r"[^\r\n]+")
 _SENTENCE_RE = re.compile(r"[.!?]\s+")
+# "Leve 3: R$ 70,00", unlike "Zona 3: R$ 30,00"
+_BUY = frozenset("leve pegue compre pague lleve lleva compra paga buy get take pay".split())
 _POINT_RE = re.compile(r"[.,:;!?]")
 _AND_RE = re.compile(
     r"[ºª°]?\s*(?:,(?:\s*(?:e|y|ou|and|or)\b)?|[-–/&]"
@@ -102,6 +108,8 @@ _PHONE_RE = re.compile(r"\(\d\d\) ?(?:9 ?)?\d{4}")  # "(11) 4002-8922"
 _LINE_GOES_ON_RE = re.compile(rf"([^\W\d_]+|[$€£]){_SPACE}*\r?\n{_SPACE}*$")
 _SHORT = 8  # words on the line of a menu, unlike that of a section
 _LOOK_BACK = 200
+_MONTH_LOOK_BACK = 1000  # a month may have many days
+_DAY_LINE_RE = re.compile(r"[\W_]*\d")
 # What the customer types, unlike "escolha 3 sabores".
 _TYPED = frozenset(
     stem(word)
@@ -254,7 +262,9 @@ def _items(text: str) -> list[_Cut]:
         marker
         for marker in list_markers(text)
         # Not "(11) 4002-8922", nor the "Etapa 3." of "Etapa 3.2".
-        if not _PHONE_RE.match(text, marker.start) and not _LEVEL_RE.match(text, marker.end - 1)
+        if not _PHONE_RE.match(text, marker.start)
+        and not _LEVEL_RE.match(text, marker.end - 1)
+        and not (marker.style == "dash" and _is_day(text, marker.start))
     ]
     lists = series(markers, from_one=False)
     menus = _menus(lists, text)
@@ -313,6 +323,25 @@ def _are_days(items: list[Marker], text: str) -> bool:
     return opens_later and _are_lines(items, text) and all(_is_short(m, text) for m in items)
 
 
+def _is_day(text: str, start: int) -> bool:
+    """Whether a number that opens a line is a day: "7 - Independência" under "Setembro".
+
+    Only other days, and the text right below each, may stand between them.
+    """
+    end = text.rfind("\n", 0, start) + 1
+    below = False  # whether there is text that has to be that of a day
+    for line in reversed(text[max(0, end - _MONTH_LOOK_BACK) : end].splitlines()):
+        if _DAY_LINE_RE.match(line):
+            below = False
+        elif below and not line.strip():
+            return False
+        elif line.strip():
+            if _MONTH_TITLE_RE.fullmatch(normalize(line)):
+                return not below
+            below = True
+    return False
+
+
 def _are_lines(items: Sequence[Marker], text: str) -> bool:
     """Whether each item is on the line after the one before."""
     return all(text.count("\n", a.end, b.start) == 1 for a, b in zip(items, items[1:]))
@@ -343,6 +372,7 @@ def _headings(text: str) -> list[_Cut]:
         for match in _HEADING_RE.finditer(text)
         if match.start("number") not in facts
         and not (table and "|" in (match["mark"] or ""))
+        and not (match["mark"] and _is_day(text, match.start("number")))
         and _may_be_heading(match)
     ]
     levels = [[int(level) for level in match["number"].split(".")] for match in matches]
@@ -411,8 +441,12 @@ def _next_headings(level: list[int]) -> list[list[int]]:
 
 
 def _named_parts(text: str) -> list[_Cut]:
-    """"Regra 1: ...", "Regra 2: ...", but not "Pacote 10: ...", "Pacote 20: ..."."""
-    found = [m for m in _NAMED_RE.finditer(text) if subject_words(m["word"])]
+    """"Regra 1: ...", "Regra 2: ...", but not "Pacote 10: ...", "July 4: ..."."""
+    found = [
+        match
+        for match in _NAMED_RE.finditer(text)
+        if subject_words(match["word"]) and normalize(match["word"]) not in _BUY | _MONTHS
+    ]
     numbers = {(normalize(match["word"]), int(match["number"])) for match in found}
     return [
         _Cut(*match.span("number"), word=match["word"])
